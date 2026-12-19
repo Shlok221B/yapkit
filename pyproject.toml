@@ -27,6 +27,11 @@ dependencies = [
     "websockets>=12",
 ]
 
+[project.urls]
+Homepage = "https://github.com/Shlok221B/yapkit"
+Source = "https://github.com/Shlok221B/yapkit"
+Changelog = "https://github.com/Shlok221B/yapkit/blob/main/CHANGELOG.md"
+
 [project.optional-dependencies]
 # The built-in provider clients (Sarvam, Deepgram, Soniox, Cartesia, ElevenLabs, OpenAI, Gemini, ...) only need the
 # core dependencies above. These extras are for the examples.
