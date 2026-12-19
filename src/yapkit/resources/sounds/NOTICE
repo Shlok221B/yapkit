@@ -1,0 +1,7 @@
+keyboard-typing.wav and keyboard-typing2.wav are converted to WAV from "keyboard typing" by Anton,
+https://freesound.org/s/137/, licensed under Creative Commons Attribution 4.0 International
+(https://creativecommons.org/licenses/by/4.0/). Changes: cut, converted to 16 kHz mono WAV.
+
+Room ambience (office, city, crowded room) is not shipped with yapkit. Put your own recordings named
+office-ambience.wav, city-ambience.wav or crowded-room.wav in a folder and pass it to yapkit.mixer.add_sound_dir()
+or the YAPKIT_SOUNDS environment variable.

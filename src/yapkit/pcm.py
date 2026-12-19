@@ -1,0 +1,115 @@
+"""PCM16 helpers shared by the voice session, the browser, and Vobiz."""
+
+from __future__ import annotations
+
+import struct
+import wave
+from array import array
+from pathlib import Path
+
+import numpy as np
+
+RATE = 16000
+
+# ITU-T G.711 mu-law to linear PCM.
+_MULAW = array("h")
+for _i in range(256):
+    _u = (~_i) & 0xFF
+    _sign = -1 if (_u & 0x80) else 1
+    _exponent = (_u >> 4) & 0x07
+    _mantissa = _u & 0x0F
+    _sample = ((_mantissa << 3) + 0x84) << _exponent
+    _MULAW.append(_sign * (_sample - 0x84))
+
+
+def mulaw_to_pcm16(data: bytes) -> bytes:
+    out = array("h", (_MULAW[b] for b in data))
+    return out.tobytes()
+
+
+def pcm16_to_mulaw(pcm: bytes) -> bytes:
+    """Linear PCM16 to ITU-T G.711 mu-law, for audio going back out on a phone line."""
+    samples = np.frombuffer(even_pcm(pcm), dtype="<i2").astype(np.int32)
+    sign = np.where(samples < 0, 0x80, 0)
+    magnitude = np.minimum(np.abs(samples), 32635) + 0x84
+    exponent = np.floor(np.log2(magnitude)).astype(np.int32) - 7
+    exponent = np.clip(exponent, 0, 7)
+    mantissa = (magnitude >> (exponent + 3)) & 0x0F
+    return (~(sign | (exponent << 4) | mantissa) & 0xFF).astype(np.uint8).tobytes()
+
+
+def resample_pcm16(pcm: bytes, src_rate: int, dst_rate: int = RATE) -> bytes:
+    if src_rate == dst_rate or not pcm:
+        return pcm
+    samples = np.frombuffer(pcm, dtype="<i2").astype(np.float32)
+    if len(samples) < 2:
+        return pcm
+    n_dst = max(1, int(round(len(samples) * dst_rate / src_rate)))
+    src_idx = np.linspace(0, len(samples) - 1, n_dst)
+    i0 = np.floor(src_idx).astype(np.int32)
+    i1 = np.minimum(i0 + 1, len(samples) - 1)
+    frac = (src_idx - i0).astype(np.float32)
+    mixed = samples[i0] * (1 - frac) + samples[i1] * frac
+    return mixed.astype(np.int16).tobytes()
+
+
+def pcm16_chunks(pcm: bytes, rate: int = RATE, ms: int = 40) -> list[bytes]:
+    """Split raw PCM into even frames so barge-in can drop what has not played yet."""
+    frame = int(rate * ms / 1000) * 2
+    if frame <= 0:
+        return [pcm] if pcm else []
+    return [pcm[i : i + frame] for i in range(0, len(pcm), frame) if pcm[i : i + frame]]
+
+
+def write_stereo_wav(path: Path, user: bytes, agent: bytes, rate: int = RATE) -> None:
+    """Caller on the left channel, agent on the right. The shorter side is padded with silence."""
+    user_samples = array("h")
+    agent_samples = array("h")
+    if user:
+        user_samples.frombytes(user[: len(user) - (len(user) % 2)])
+    if agent:
+        agent_samples.frombytes(agent[: len(agent) - (len(agent) % 2)])
+    length = max(len(user_samples), len(agent_samples))
+    if length == 0:
+        return
+    if len(user_samples) < length:
+        user_samples.extend([0] * (length - len(user_samples)))
+    if len(agent_samples) < length:
+        agent_samples.extend([0] * (length - len(agent_samples)))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with wave.open(str(path), "wb") as wf:
+        wf.setnchannels(2)
+        wf.setsampwidth(2)
+        wf.setframerate(rate)
+        interleaved = array("h")
+        for i in range(length):
+            interleaved.append(user_samples[i])
+            interleaved.append(agent_samples[i])
+        wf.writeframes(interleaved.tobytes())
+
+
+def strip_wav_header(data: bytes) -> tuple[bytes, int]:
+    """Return (pcm16, sample_rate) if `data` is a WAV file, otherwise the original bytes at 16 kHz."""
+    if not data.startswith(b"RIFF"):
+        return data, RATE
+    import io
+
+    with wave.open(io.BytesIO(data), "rb") as wf:
+        rate = wf.getframerate()
+        width = wf.getsampwidth()
+        channels = wf.getnchannels()
+        frames = wf.readframes(wf.getnframes())
+    if width != 2:
+        return data, rate
+    if channels == 1:
+        return frames, rate
+    samples = array("h")
+    samples.frombytes(frames[: len(frames) - (len(frames) % 2)])
+    mono = array("h", (samples[i] for i in range(0, len(samples), channels)))
+    return mono.tobytes(), rate
+
+
+def even_pcm(data: bytes) -> bytes:
+    if len(data) % 2:
+        return data[:-1]
+    return data

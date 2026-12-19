@@ -1,0 +1,45 @@
+[build-system]
+requires = ["hatchling>=1.24"]
+build-backend = "hatchling.build"
+
+[project]
+name = "yapkit"
+version = "0.1.0"
+description = "Turn-taking, barge-in, backchannels and fillers for voice agents that talk like a person on the phone."
+readme = "README.md"
+requires-python = ">=3.12"
+license = "MIT"
+license-files = ["LICENSE", "NOTICE", "src/yapkit/resources/*.NOTICE", "src/yapkit/resources/sounds/NOTICE"]
+keywords = ["voice", "agent", "turn-taking", "barge-in", "vad", "telephony", "speech"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Multimedia :: Sound/Audio :: Speech",
+    "Framework :: AsyncIO",
+]
+dependencies = [
+    "numpy>=1.26",
+    "onnxruntime>=1.17",
+    "httpx>=0.27",
+    "websockets>=12",
+]
+
+[project.optional-dependencies]
+# The built-in provider clients (Sarvam, Deepgram, Soniox, Cartesia, ElevenLabs, OpenAI, Gemini, ...) only need the
+# core dependencies above. These extras are for the examples.
+examples = ["sounddevice>=0.4"]
+dev = ["pytest>=8", "pytest-asyncio>=0.23"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/yapkit"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src/yapkit", "tests", "examples", "README.md", "LICENSE", "NOTICE", "CHANGELOG.md"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"

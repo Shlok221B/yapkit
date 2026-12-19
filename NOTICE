@@ -1,0 +1,9 @@
+yapkit includes the following third-party files, each under its own license. The full notices ship inside the
+package next to each file.
+
+- src/yapkit/resources/silero_vad.onnx: Silero VAD, Silero Team, MIT License.
+  Notice: src/yapkit/resources/silero_vad.NOTICE
+- src/yapkit/resources/smart-turn-v3.2-cpu.onnx: Smart Turn v3.2, Daily, BSD 2-Clause License.
+  Notice: src/yapkit/resources/smart-turn-v3.2-cpu.NOTICE
+- src/yapkit/resources/sounds/keyboard-typing*.wav: "keyboard typing" by Anton (freesound.org/s/137),
+  CC BY 4.0. Notice: src/yapkit/resources/sounds/NOTICE
