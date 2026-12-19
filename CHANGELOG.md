@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1
+
+Package details only: lists the authors and links the GitHub repo. No change to how calls behave.
+
 ## 0.1.0
 
 First release. The voice session from a production phone and browser agent, as a library:

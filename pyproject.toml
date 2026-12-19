@@ -4,10 +4,11 @@ build-backend = "hatchling.build"
 
 [project]
 name = "yapkit"
-version = "0.1.0"
+version = "0.1.1"
 description = "Turn-taking, barge-in, backchannels and fillers for voice agents that talk like a person on the phone."
 readme = "README.md"
 requires-python = ">=3.12"
+authors = [{ name = "Shlok" }, { name = "Shubham Gupta" }]
 license = "MIT"
 license-files = ["LICENSE", "NOTICE", "src/yapkit/resources/*.NOTICE", "src/yapkit/resources/sounds/NOTICE"]
 keywords = ["voice", "agent", "turn-taking", "barge-in", "vad", "telephony", "speech"]
