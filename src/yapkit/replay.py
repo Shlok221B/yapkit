@@ -107,7 +107,7 @@ class ScriptedSTT:
 
 
 class ScriptedTTS:
-    """A quiet tone, `seconds_per_word` long per word, in 40 ms frames."""
+    """A soft tone (loud enough not to count as silence), `seconds_per_word` long per word, in 40 ms frames."""
 
     def __init__(self, seconds_per_word: float = 0.3) -> None:
         self.seconds_per_word = seconds_per_word
@@ -117,7 +117,7 @@ class ScriptedTTS:
         self.lines.append(text)
         words = max(1, len(WORD.findall(text)))
         frames = int(words * self.seconds_per_word / 0.04)
-        frame = b"\x10\x00" * int(RATE * 0.04)
+        frame = b"\x00\x02" * int(RATE * 0.04)
         for _ in range(frames):
             yield frame
             await asyncio.sleep(0)

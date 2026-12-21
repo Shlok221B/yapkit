@@ -1,6 +1,54 @@
 # Changelog
 
-## Unreleased
+## 0.1.2
+
+How calls with Indian callers feel. Listening words and turn-taking:
+
+- "umm", "अ…" or "अम्म" after a question no longer ends the turn: the caller is thinking, so the agent waits. A
+  "हम्म" answers a yes/no question, but to "आपका number क्या है?" the turn model decides.
+- A line ending in "means", "यानी", "जैसे" or a hesitation keeps the turn open, and so does half a phone number read
+  out as words ("नौ आठ सात", "double nine eight").
+- These no longer cut the agent off: "haanji", "ok sir", "yes madam", "हाँ हाँ बोलिए", "जी बताइए", "correct", and
+  the listening words of Bengali, Gujarati, Punjabi, Odia, Tamil, Telugu, Kannada and Malayalam ("சரி", "సరే",
+  "হ্যাঁ"). A "हेलो" while the greeting plays no longer stops it. Words in those scripts are now read whole.
+- "नहीं सर", "ok madam" count as a short yes or no.
+- "Say that again": "हैं?", "जी?", "क्या बोला?", "फिर से बताइए", "come again", "पुन्हा सांगा". Can't hear:
+  "आवाज़ टूट रही है", "voice cutting".
+- After "anything else?", "नहीं बस", "बस हो गया" and "nothing, thanks" close the call; "और कोई" counts as asking it.
+- New: the caller asks the agent to hold ("एक मिनट रुकिए", "hold on, let me check", "थांबा"). The agent says a
+  short okay with no thinking filler, skips the "हैलो? आवाज़ आ रही है?" check, and asks once, gently, after
+  `hold_wait` seconds (45). Event `on_caller_hold(text)`; the line is `SessionConfig.hold_nudge`.
+
+How the agent talks and sounds:
+
+- A short phone-speech style note follows the agent's instructions: everyday Hinglish, spoken Marathi, plain Indian
+  English, short sentences, no lists. `SessionConfig.spoken_style` (on) turns it off.
+- Before the voice reads a line: "कृपया", "प्रतीक्षा करें", "सहायता", "उपलब्ध", "क्षमा करें", "संपर्क" become what
+  people say ("एक मिनट रुकिए", "मदद", "available", "sorry", "contact"); markdown, list markers and emojis go; "Great
+  question!" goes; an opener the previous reply also used ("अच्छा,", "ठीक है,", "Sure,") is dropped.
+- Phone numbers, PIN codes, OTPs and long codes are read as grouped English digit words with "double" and "triple"
+  ("nine eight seven six five, four three two one zero"); "21/12" is "21 December" ("21 दिसंबर", "21 डिसेंबर").
+- The silence a voice puts before each sentence is trimmed to 30 ms, so the first sound comes sooner, and sentences
+  get a natural pause (`sentence_pause_ms`, 160). Voices that read a whole reply in one take are left alone.
+- Thinking fillers and "one moment" lines never play the same clip twice in a row.
+- `SessionConfig.pronunciations` changes how the voice says a word without changing the transcript.
+- Sarvam TTS passes `pitch`, `loudness` and `temperature` from its config when they are set.
+
+Turn-taking:
+
+- New, off by default: `listening_sounds`. A soft "हाँ" / "अच्छा" / "mm-hmm" when the caller pauses mid-thought
+  after talking a while. Event `on_listening_sound(text, language)`.
+- "क्या बोलते हैं", "वो क्या है ना", "what do you call it", "काय म्हणतात" at the end of a line keep the turn open.
+- Hindi written in English letters ("mujhe order cancel karna hai") counts as Hindi, so the agent stays in Hinglish.
+
+Speed:
+
+- Deepgram, ElevenLabs and OpenAI voices (and Sarvam's REST fallback) reuse one kept-alive connection instead of
+  opening a new one for every sentence, and Deepgram's is opened when the call starts. From India each new
+  connection to Deepgram cost 0.6-0.8 s before the first audio of every sentence (measured: about 1.0 s a sentence
+  before, 0.35-0.4 s after).
+- Deepgram recognition sends a KeepAlive when no audio has gone out for a few seconds. Audio is sent only during the
+  caller's turns, and Deepgram closes the socket after about 10 s without any.
 
 - Deepgram TTS asks for raw PCM (`container=none`) and drops a WAV header if one still arrives. The default WAV
   header was played as audio, which clicked at the start of every line.

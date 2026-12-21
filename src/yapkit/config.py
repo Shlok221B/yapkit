@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, field, fields
 
 WRAP_UP_NOTE = (
     "About two minutes are left on this call. Finish what you're doing now, say what will happen next, then close."
@@ -16,6 +16,10 @@ AWAY_NUDGE = (
     "and don't say that anything was done, booked or sent."
 )
 SILENT_GOODBYE = "The caller is still silent. Say a short, polite goodbye."
+HOLD_NUDGE = (
+    "(The caller asked you to wait and has been quiet for a while.) In a few words, gently check whether they're "
+    "still there or found it (\"जी, मिल गया?\" or \"Hello, are you there?\"). Say nothing else."
+)
 GREET_PROMPT = "Greet the caller briefly and naturally, then ask how you can help."
 
 
@@ -43,12 +47,25 @@ class SessionConfig:
     barge_in: bool = True
     min_interruption_duration: float = 0.4  # seconds of the caller's speech before the agent pauses
 
+    # How the agent talks. `spoken_style` adds a short phone-speech note (everyday Hinglish, spoken Marathi, plain
+    # Indian English, short sentences, no lists) after the instructions; the instructions win where they differ.
+    spoken_style: bool = True
+    # Pause between the sentences of a reply, in ms (varied a little). The voice's own silence before each sentence
+    # is trimmed first. 0 leaves the voice's timing as it is.
+    sentence_pause_ms: int = 160
+    # Words the voice should say differently, e.g. {"Skitre": "स्किट्रे", "UPI": "U P I"}. Only what is spoken
+    # changes; the transcript keeps the original word.
+    pronunciations: dict[str, str] = field(default_factory=dict)
+
     # Sound
     thinking_fillers: bool = True
     thinking_filler_ms: int = 700  # silence after a turn before a "hmm" plays
     ambience: str = "none"  # none, office, city, crowded
     ambience_volume: float = 0.2
     typing_sounds: bool = False  # keyboard while the agent is thinking
+    # A soft "हाँ" / "अच्छा" / "mm-hmm" when the caller pauses mid-thought after talking a while, the way a person
+    # on the phone shows they're following. Never counted as a reply, never in the transcript.
+    listening_sounds: bool = False
 
     # Call control
     greet_first: bool = True
@@ -58,6 +75,8 @@ class SessionConfig:
     max_call_minutes: float = 10
     user_away_timeout: float = 15  # silence before "are you still there?", and twice that before goodbye
     hello_check: bool = True  # a quick "Hello? Can you hear me?" after a few seconds of silence
+    # After "एक मिनट रुकिए" / "hold on", silence this long before one gentle "मिल गया?" (no hello check meanwhile).
+    hold_wait: float = 45
     record: bool = True  # keep both sides' audio on session.user_audio / session.agent_audio
 
     # Lines the session sends to the model; replace them with your own wording.
@@ -66,6 +85,7 @@ class SessionConfig:
     deadline_goodbye: str = DEADLINE_GOODBYE
     away_nudge: str = AWAY_NUDGE
     silent_goodbye: str = SILENT_GOODBYE
+    hold_nudge: str = HOLD_NUDGE
 
     @property
     def multilingual(self) -> bool:
@@ -88,6 +108,8 @@ class SessionConfig:
             ambience=str(b.get("ambience") or "none"),
             ambience_volume=float(b.get("ambience_volume", 0.2)),
             typing_sounds=bool(b.get("typing_sounds")),
+            listening_sounds=bool(b.get("listening_sounds")),
+            spoken_style=bool(b.get("spoken_style", True)),
             greet_first=bool(b.get("greet_first", True)),
             allow_end_call=bool(b.get("allow_end_call", True)),
             max_call_minutes=float(b.get("max_call_minutes", 10)),

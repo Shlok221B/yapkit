@@ -99,3 +99,83 @@ def test_config_reads_saved_behavior():
     assert config.language == "hi" and config.multilingual
     with pytest.raises(TypeError):
         SessionConfig.from_behavior({}, no_such_field=1)
+
+
+async def test_a_hold_request_gets_a_short_okay_and_no_hello_check():
+    config = SessionConfig(
+        greet_first=False, thinking_fillers=False, turn_detection="vad", hello_check=True, hold_wait=8,
+        min_endpointing_delay=0.3, max_endpointing_delay=0.8, preemptive_generation=False, record=False,
+    )
+    replay = Replay(replies=["Sure, take your time.", "Found it?"], config=config)
+    result = await replay.run([Speech(0.8, heard="ek minute ruko main dekhta hoon"), Silence(11.0)])
+    assert result.args("on_caller_hold") == [("ek minute ruko main dekhta hoon",)]
+    asked = replay.llm.requests[0]
+    assert any(m["role"] == "system" and "asked you to wait" in m["content"] for m in asked)
+    # No "Hello? Can you hear me?" at 6.5 s: they said they'd be a minute. One gentle check after hold_wait.
+    assert result.said == ["Sure, take your time.", "Found it?"]
+
+
+async def test_hello_over_the_greeting_does_not_stop_it():
+    greeting = "Namaste, main Asha bol rahi hoon Andes laundry se, aapka pickup kal subah ke liye book hai."
+    config = SessionConfig(
+        greet_first=True, greeting=greeting, cache_greeting=False, thinking_fillers=False, turn_detection="vad",
+        hello_check=False, min_endpointing_delay=0.3, max_endpointing_delay=0.8, preemptive_generation=False,
+        record=False,
+    )
+    result = await Replay(config=config).run([WaitFor("speaking"), Silence(0.5), Speech(0.6, heard="हेलो"),
+                                              Silence(6.0)])
+    assert result.args("on_backchannel") == [("हेलो",)]
+    assert not result.happened("on_interrupted")
+    assert result.transcript[0]["text"] == greeting and not result.transcript[0]["interrupted"]
+
+
+class _NotDone:
+    """A turn model that always hears the caller as mid-sentence."""
+
+    async def predict(self, pcm: bytes) -> float:
+        return 0.1
+
+
+def _listening_config(**overrides) -> SessionConfig:
+    values = dict(
+        language="hi", greet_first=False, thinking_fillers=False, turn_detection="model", hello_check=False,
+        min_endpointing_delay=0.3, max_endpointing_delay=1.5, preemptive_generation=False, record=False,
+        listening_sounds=True,
+    )
+    values.update(overrides)
+    return SessionConfig(**values)
+
+
+async def test_a_soft_haan_in_a_long_turn_is_not_a_reply():
+    replay = Replay(replies=["ठीक है, address note कर लिया।"], config=_listening_config(), turn_detector=_NotDone())
+    result = await replay.run([
+        Speech(4.0, heard="मेरा address है flat number बारह"), Silence(1.0),   # a pause mid-thought: "हाँ"
+        Speech(1.0, heard="MG road पुणे"), Silence(3.0),                       # too soon for a second one
+    ])
+    sounds = result.args("on_listening_sound")
+    assert len(sounds) == 1 and sounds[0][1] == "hi" and sounds[0][0] in ("हाँ।", "अच्छा।", "हम्म।", "जी।")
+    assert [args[0] for args in result.args("on_turn_end")] == ["मेरा address है flat number बारह MG road पुणे"]
+    assert [e["role"] for e in result.transcript] == ["user", "assistant"]  # never in the transcript
+    assert not result.happened("on_interrupted")
+
+
+async def test_no_listening_sound_when_off_or_in_a_short_turn():
+    script = [Speech(4.0, heard="मेरा address है flat number बारह"), Silence(2.5)]
+    off = await Replay(config=_listening_config(listening_sounds=False), turn_detector=_NotDone()).run(script)
+    assert not off.happened("on_listening_sound")
+    short = await Replay(config=_listening_config(), turn_detector=_NotDone()).run(
+        [Speech(1.5, heard="मेरा address है"), Silence(2.5)])
+    assert not short.happened("on_listening_sound")
+
+
+async def test_the_voice_gets_pronunciations_and_the_model_gets_the_style_note():
+    config = SessionConfig(
+        greet_first=False, thinking_fillers=False, turn_detection="vad", hello_check=False, min_endpointing_delay=0.3,
+        max_endpointing_delay=0.8, preemptive_generation=False, record=False, pronunciations={"Skitre": "स्किट्रे"},
+    )
+    replay = Replay(replies=["Welcome to Skitre. How can I help?"], config=config)
+    result = await replay.run([Speech(0.6, heard="hello"), Silence(3.0)])
+    assert result.said == ["Welcome to स्किट्रे.", "How can I help?"]
+    assert result.transcript[-1]["text"] == "Welcome to Skitre. How can I help?"
+    system = [m["content"] for m in replay.llm.requests[0] if m["role"] == "system"]
+    assert system[0] == "You are a helpful assistant." and system[1].startswith("How to talk on this call.")

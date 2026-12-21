@@ -2,7 +2,11 @@ import numpy as np
 
 from yapkit.clip_cache import ClipCache, key
 from yapkit.mixer import OutputMixer
-from yapkit.pcm import mulaw_to_pcm16, pcm16_to_mulaw, resample_pcm16, wav_payload
+import asyncio
+
+from yapkit.pcm import (
+    mulaw_to_pcm16, pcm16_to_mulaw, resample_pcm16, trailing_silence_s, trim_leading_silence, wav_payload,
+)
 
 
 def _streaming_wav(pcm: bytes) -> bytes:
@@ -50,3 +54,28 @@ def test_missing_room_sound_plays_none():
 
     mixer = OutputMixer(send, lambda pcm: None, ambience="office", typing=True)
     assert mixer._ambience is None and mixer._typing_clips
+
+
+def test_a_sentence_starts_on_its_first_sound():
+    silence = b"\x00\x00" * 4000  # 250 ms the voice put before the word
+    word = (np.ones(1600, dtype="<i2") * 3000).tobytes()
+    frames = [silence[i:i + 1280] for i in range(0, len(silence), 1280)] + [word, silence]
+
+    async def run():
+        closed = []
+
+        async def voice():
+            try:
+                for frame in frames:
+                    yield frame
+            finally:
+                closed.append(True)
+
+        out = b"".join([f async for f in trim_leading_silence(voice())])
+        return out, closed
+
+    out, closed = asyncio.run(run())
+    assert len(out) == int(16000 * 0.03) * 2 + len(word) + len(silence)  # 30 ms kept before the word
+    assert closed == [True]
+    assert abs(trailing_silence_s(word + silence) - 0.25) < 0.001
+    assert trailing_silence_s(word) == 0.0

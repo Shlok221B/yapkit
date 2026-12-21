@@ -10,6 +10,10 @@ You bring speech-to-text, a voice and a model. yapkit runs the call around them:
 - **Heard-text history.** After a cut-off, the model sees only the part of its reply that actually played, marked as cut off.
 - **Fewer silences.** The reply starts during the pause after the caller stops (preemptive generation). A "hmm" plays if the answer is slow, and a "one moment, let me check" plays while a tool runs.
 - **Call control.** Greet first, end the call, a "hello?" after a few silent seconds, an away check, a short grace period after goodbye, and a time limit.
+- **Talks like a person in India.** A short style note asks the model for everyday Hinglish, spoken Marathi or plain Indian English, in short sentences. Before the voice reads a line, written-only Hindi ("कृपया प्रतीक्षा करें") becomes spoken ("एक मिनट रुकिए"), markdown and emojis go, and a reply doesn't open with the same "अच्छा," as the last one.
+- **Numbers the Indian way.** "9876543210" is read "nine eight seven six five, four three two one zero", a PIN code three and three, an OTP digit by digit with "double" and "triple", "21/12" as "21 दिसंबर", "₹1,250" as "twelve fifty rupees".
+- **Paced like speech.** The voice's own silence before each sentence is trimmed (the first sound comes sooner), and sentences get a natural, slightly varied pause.
+- **Optional listening sounds.** A soft "हाँ" or "अच्छा" when a caller pauses mid-thought in a long turn.
 - **Optional sound.** Room ambience and keyboard sounds, each with its own volume.
 - **Turn timings.** Time to first sound, end-of-turn delay, model and voice latency, all as events.
 
@@ -168,6 +172,10 @@ Subclass `Agent` to add notes to every turn (`turn_notes`), refresh the prompt b
 | `ambience` | `"none"` | Room sound: `office`, `city` or `crowded`, from your own recordings (see below). |
 | `ambience_volume` | `0.2` | Room sound volume. |
 | `typing_sounds` | `False` | Keyboard sounds while the agent thinks. |
+| `listening_sounds` | `False` | A soft "हाँ", "अच्छा", "हम्म" ("हो", "बरं"; "mm-hmm", "okay") when the caller pauses mid-thought after talking 3.5 s or more, at most every 6 s. It is never a reply and never in the transcript. Needs `turn_detection="model"`, and echo cancellation on the line. |
+| `spoken_style` | `True` | Add the phone-speech style note after your instructions. Your instructions win where they differ. |
+| `sentence_pause_ms` | `160` | Pause between a reply's sentences, after trimming the voice's own silence. `0` keeps the voice's timing. |
+| `pronunciations` | `{}` | Words the voice says differently, e.g. `{"Skitre": "स्किट्रे", "UPI": "U P I"}`. The transcript keeps the original. |
 | `greet_first`, `greeting` | `True`, `""` | Greet as soon as the call opens. With no greeting text, the model writes one. |
 | `allow_end_call` | `True` | Let the model hang up. A spoken goodbye without the tool call also ends the call. |
 | `max_call_minutes` | `10` | Warn the model two minutes before, then end the call. |
@@ -193,11 +201,22 @@ Pass `Events(on_x=fn, ...)`, or subclass `Events`. A handler can be a plain func
 | `on_false_interruption()` | It was only noise. The reply carried on. |
 | `on_background_speech(text)` | Speech from someone near the caller was ignored. |
 | `on_filler(kind, language)` | A `"thinking"` filler or a `"wait"` line played. |
+| `on_listening_sound(text, language)` | A soft "हाँ" played in the caller's pause (`listening_sounds`). |
 | `on_turn_metrics(turn)` | Timings of one reply: `e2e_ms`, `first_sound_ms`, `eou_ms`, `llm_ttft_ms`, `tts_ttfb_ms`, `stt_ms`, `eou_prob`. |
 | `on_transcript(entry)` | A line was added to the transcript. |
 | `on_progress()` | A good moment to save. |
 | `on_llm_usage(usage)` | Token counts from one model request. |
 | `on_error(exc)` | The model or a voice failed. The caller heard a short "say that again". |
+
+## Hear the difference
+
+`examples/listen.py` renders a few typical replies through your Sarvam voice twice, as the model wrote them and as a yapkit call says them, plus the listening sounds, to WAV files in `listen/`:
+
+```bash
+SARVAM_API_KEY=... SARVAM_TTS_MODEL=bulbul:v3 SARVAM_VOICE=ritu python examples/listen.py
+```
+
+Sarvam voice options are passed through when set in the TTS config: `temperature` (bulbul:v3 and later), and `pitch` and `loudness` on models that accept them. Sarvam has retired bulbul:v2.
 
 ## Test your own changes
 

@@ -24,6 +24,7 @@ import httpx
 import websockets
 
 from .fillers import detect_language, spell_ordinals, spell_spoken_numbers
+from .polish import plain_speech, spoken_words
 from .tts_names import names_for_tts
 from . import context_budget
 from .pcm import RATE, even_pcm, pcm16_chunks, resample_pcm16, strip_wav_header, wav_payload
@@ -482,9 +483,26 @@ class DeepgramSTT(StreamingSTT):
         self._reader = None
         self._finals = ""
         self._speech_final = asyncio.Event()
+        self._last_send = 0.0
+        self._keepalive_task: asyncio.Task | None = None
+
+    async def _keepalive(self) -> None:
+        """Deepgram closes the socket after about 10 s with no audio, and audio is sent only inside a caller's turn,
+        so a long agent reply or a quiet caller dropped recognition for the rest of the call."""
+        while True:
+            await asyncio.sleep(3)
+            ws = self._ws
+            if ws is None or time.monotonic() - self._last_send < 4:
+                continue
+            try:
+                async with self._io_lock:
+                    if self._ws is ws:
+                        await ws.send(json.dumps({"type": "KeepAlive"}))
+                        self._last_send = time.monotonic()
+            except Exception:
+                logger.debug("deepgram keepalive failed", exc_info=True)
 
     async def connect(self) -> None:
-        import asyncio
 
         query = urlencode({
             "model": self._model,
@@ -505,6 +523,9 @@ class DeepgramSTT(StreamingSTT):
         )
         self._speech_final = asyncio.Event()
         self._reader = asyncio.create_task(self._read())
+        self._last_send = time.monotonic()
+        if self._keepalive_task is None or self._keepalive_task.done():
+            self._keepalive_task = asyncio.create_task(self._keepalive())
 
     async def _read(self) -> None:
         assert self._ws is not None
@@ -532,6 +553,7 @@ class DeepgramSTT(StreamingSTT):
     async def _send(self, pcm: bytes) -> None:
         assert self._ws is not None
         await self._ws.send(pcm)
+        self._last_send = time.monotonic()
 
     def preview(self) -> str:
         return f"{self._finals} {self.partial_text}".strip()
@@ -541,6 +563,7 @@ class DeepgramSTT(StreamingSTT):
             return ""
         self._speech_final.clear()
         await self._ws.send(json.dumps({"type": "Finalize"}))
+        self._last_send = time.monotonic()
         try:
             await asyncio.wait_for(self._speech_final.wait(), timeout=2)
         except asyncio.TimeoutError:
@@ -551,6 +574,8 @@ class DeepgramSTT(StreamingSTT):
         return text
 
     async def close(self) -> None:
+        if self._keepalive_task is not None:
+            self._keepalive_task.cancel()
         if self._ws is not None:
             try:
                 await self._ws.send(json.dumps({"type": "CloseStream"}))
@@ -823,6 +848,18 @@ def _llm_client() -> httpx.AsyncClient:
     return client
 
 
+def _http_client() -> httpx.AsyncClient:
+    """The pooled client for every provider request, voices included. A new client per sentence paid DNS, TCP and
+    TLS each time: from India to a US voice API that was 0.6-0.8 s before the first byte of every sentence."""
+    return _llm_client()
+
+
+async def _warm_connection(url: str) -> None:
+    """Open a pooled connection to a voice API before its first sentence. Never fails the call."""
+    with contextlib.suppress(Exception):
+        await asyncio.wait_for(_http_client().get(url), 3)
+
+
 async def close_llm_client() -> None:
     """Close this event loop's LLM client. For short-lived loops (asyncio.run per WhatsApp message), so their
     sockets are released at once instead of whenever the garbage collector gets to them."""
@@ -1043,7 +1080,9 @@ _DASH = re.compile(r"\s*[—–]\s*|\s+-\s+")
 
 
 def _speakable(text: str) -> str:
-    """Models like em-dashes ("बस ये पूछना था — आप…"); voices read them oddly, a comma is a natural pause."""
+    """Models like em-dashes ("बस ये पूछना था — आप…"); voices read them oddly, a comma is a natural pause. Markdown and
+    emojis go, and written-only Hindi and Marathi words ("कृपया", "प्रतीक्षा") become the spoken ones."""
+    text = spoken_words(plain_speech(text))
     text = spell_ordinals(text)
     text = spell_spoken_numbers(text)
     text = _DASH.sub(", ", text)
@@ -1178,6 +1217,8 @@ class SarvamTTS(TTS):
         self._speaker = cfg["voice"]
         self._language = cfg.get("language") or "en-IN"
         self._pace = float(cfg.get("speed") or 1.0)
+        # Sent only when set: pitch and loudness exist on bulbul:v2, temperature on v3 and later.
+        self._voice_options = {k: float(cfg[k]) for k in ("pitch", "loudness", "temperature") if cfg.get(k) is not None}
         self._pool: dict[str, _SarvamSession] = {}
         self._pool_lock = asyncio.Lock()
         self._preferred = ""
@@ -1236,6 +1277,7 @@ class SarvamTTS(TTS):
             "enable_preprocessing": True,
             "min_buffer_size": 30,
             "max_chunk_length": 150,
+            **self._voice_options,
         }}))
         session = _SarvamSession(ws, language)
         session.reader = asyncio.create_task(self._read(session))
@@ -1382,8 +1424,9 @@ class SarvamTTS(TTS):
             "model": self._model,
             "output_audio_codec": "linear16",
             "enable_preprocessing": True,
+            **self._voice_options,
         }
-        async with httpx.AsyncClient(timeout=30) as client:
+        async with contextlib.nullcontext(_http_client()) as client:
             resp = await client.post(
                 "https://api.sarvam.ai/text-to-speech",
                 json=payload,
@@ -1405,8 +1448,13 @@ class ElevenLabsTTS(TTS):
         self._key = _require_key(cfg, "TTS")
         self._voice = cfg["voice"]
         self._model = cfg["model"]
-        self._language = base_language(cfg.get("language") or "")
+        # Only when set: base_language("") is "en", which made every Hindi line be read as English. Unset, the model
+        # follows each sentence's own language, Hinglish included.
+        self._language = base_language(cfg["language"]) if cfg.get("language") else ""
         self._speed = float(cfg.get("speed") or 1.0)
+
+    async def connect(self) -> None:
+        await _warm_connection("https://api.elevenlabs.io/v1/models")
 
     async def synthesize(self, text: str) -> AsyncIterator[bytes]:
         text = names_for_tts(text)
@@ -1419,7 +1467,7 @@ class ElevenLabsTTS(TTS):
         url = f"https://api.elevenlabs.io/v1/text-to-speech/{self._voice}/stream?output_format=pcm_16000"
 
         async def _chunks():
-            async with httpx.AsyncClient(timeout=30) as client:
+            async with contextlib.nullcontext(_http_client()) as client:
                 async with client.stream(
                     "POST", url, json=body, headers={"xi-api-key": self._key, "Content-Type": "application/json"}
                 ) as resp:
@@ -1616,6 +1664,9 @@ class DeepgramTTS(TTS):
         self._key = _require_key(cfg, "TTS")
         self._model = cfg["voice"]
 
+    async def connect(self) -> None:
+        await _warm_connection("https://api.deepgram.com/v1/speak")
+
     async def synthesize(self, text: str) -> AsyncIterator[bytes]:
         text = names_for_tts(text)
         # REST defaults to a WAV container. Those header bytes played as PCM click at the start of every line.
@@ -1625,7 +1676,7 @@ class DeepgramTTS(TTS):
         )
 
         async def _chunks():
-            async with httpx.AsyncClient(timeout=30) as client:
+            async with contextlib.nullcontext(_http_client()) as client:
                 async with client.stream(
                     "POST", url, json={"text": text}, headers={"Authorization": f"Token {self._key}"}
                 ) as resp:
@@ -1847,7 +1898,7 @@ class OpenAITTS(TTS):
         }
         if self._instructions:
             body["instructions"] = self._instructions
-        async with httpx.AsyncClient(timeout=30) as client:
+        async with contextlib.nullcontext(_http_client()) as client:
             async with client.stream(
                 "POST",
                 "https://api.openai.com/v1/audio/speech",

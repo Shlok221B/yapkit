@@ -138,3 +138,67 @@ def wav_payload(buf: bytes) -> bytes | None:
         pos += 8 + size + (size & 1)
         if pos > 4096:
             return buf
+
+
+# Below this a sample is silence (about -54 dBFS): voices pad sentences with exact zeros or a few bits of noise.
+SILENCE_LEVEL = 64
+
+
+def _first_loud(pcm: bytes, level: int) -> int | None:
+    """Byte offset of the first sample at or above `level`, or None."""
+    samples = np.frombuffer(even_pcm(pcm), dtype="<i2")
+    loud = np.flatnonzero(np.abs(samples.astype(np.int32)) >= level)
+    return int(loud[0]) * 2 if len(loud) else None
+
+
+def trailing_silence_s(pcm: bytes, rate: int = RATE, level: int = SILENCE_LEVEL) -> float:
+    """How long `pcm` ends in silence, in seconds."""
+    samples = np.frombuffer(even_pcm(pcm), dtype="<i2")
+    if not len(samples):
+        return 0.0
+    loud = np.flatnonzero(np.abs(samples.astype(np.int32)) >= level)
+    quiet = len(samples) if not len(loud) else len(samples) - 1 - int(loud[-1])
+    return quiet / rate
+
+
+async def trim_leading_silence(frames, *, rate: int = RATE, keep_s: float = 0.03, max_s: float = 0.5,
+                               level: int = SILENCE_LEVEL):
+    """The voice's frames with the silence before the first sound cut to `keep_s` (at most `max_s` is dropped).
+
+    Voices start each sentence with 100-300 ms of silence; between sentences that is a pause nobody chose, and
+    before the first one it is wait the caller hears. Closing this generator closes the voice's, so a barge-in still
+    stops synthesis."""
+    inner = frames.__aiter__()
+    keep = int(rate * keep_s) * 2
+    budget = int(rate * max_s) * 2
+    pending = bytearray()
+    dropped = 0
+    trimming = True
+    try:
+        async for frame in inner:
+            if not trimming:
+                yield frame
+                continue
+            pending += frame
+            start = _first_loud(pending, level)
+            if start is None:
+                excess = min(max(0, len(pending) - keep), budget - dropped)
+                excess -= excess % 2
+                if excess > 0:
+                    del pending[:excess]
+                    dropped += excess
+                if dropped < budget:
+                    continue
+                start = 0
+            else:
+                start = max(0, start - keep)
+            trimming = False
+            out = bytes(pending[start:])
+            pending.clear()
+            if out:
+                yield out
+        if pending:
+            yield bytes(pending)
+    finally:
+        if hasattr(inner, "aclose"):
+            await inner.aclose()

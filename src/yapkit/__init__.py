@@ -17,7 +17,7 @@ from .transports import BrowserTransport, MulawTransport, PCMTransport, QueueTra
 from .turn_detector import SmartTurn
 from .vad import CallerFilter, SileroVAD
 
-__version__ = "0.1.1"
+__version__ = "0.1.2"
 
 __all__ = [
     "Agent", "BrowserTransport", "CallerFilter", "ClipCache", "Events", "MulawTransport", "NoClipCache", "OutputMixer",

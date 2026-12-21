@@ -10,7 +10,9 @@ plain function or a coroutine function. A handler that raises is logged and the 
     on_backchannel(text)            ...or only a listening word ("haan"): the reply carried on
     on_false_interruption()         ...or only noise: the reply carried on
     on_background_speech(text)      speech from someone near the caller was ignored
+    on_caller_hold(text)            the caller asked the agent to wait ("एक मिनट रुकिए"); no hello check until they speak
     on_filler(kind, language)       a thinking filler ("thinking") or a "one moment" line ("wait") played
+    on_listening_sound(text, lang)  a soft "हाँ" played in the caller's pause (SessionConfig.listening_sounds)
     on_turn_metrics(turn)           timings of one reply, in ms (see TurnMetrics.as_dict)
     on_transcript(entry)            a line was added to the transcript
     on_progress()                   a good moment to save the transcript

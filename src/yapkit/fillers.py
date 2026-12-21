@@ -16,7 +16,9 @@ FILLERS: dict[str, dict[str, list[str]]] = {
            # Played before any answer, so only a hesitation: "one sec" promises a lookup that may not come.
            "thinking": ["Hmm.", "Umm, okay.", "Right, so."],
            # Said while the agent looks something up (an order, a slot), so the line isn't silent meanwhile.
-           "wait": ["One moment, let me check.", "Just a second, I'm checking that."]},
+           "wait": ["One moment, let me check.", "Just a second, I'm checking that."],
+           # Soft sounds in the caller's pauses while they're still talking (SessionConfig.listening_sounds).
+           "listen": ["Mm-hmm.", "Okay.", "Right."]},
     # No "जी" in these: replies already open with it out of habit, and callers (Andes, 3 Dec 2026) heard it on
     # almost every turn.
     "hi": {"ack": ["अच्छा,", "ठीक है,", "हाँ,", "okay,"],
@@ -26,7 +28,8 @@ FILLERS: dict[str, dict[str, list[str]]] = {
            # "एक second" either: the rules allow it only with a lookup, and that has its own wait lines.
            "thinking": ["हम्म।", "हम्म, देखिए।", "अम्म।"],
            # "We" forms, so they suit a male or a female voice.
-           "wait": ["एक second, check करते हैं।", "एक मिनट, देख के बताते हैं।"]},
+           "wait": ["एक second, check करते हैं।", "एक मिनट, देख के बताते हैं।"],
+           "listen": ["हाँ।", "अच्छा।", "हम्म।", "जी।"]},
     "bn": {"ack": ["আচ্ছা,", "হ্যাঁ,", "ঠিক আছে,"], "fillers": ["মানে", "আসলে", "তো"],
            "thinking": ["হুম, এক মিনিট।", "আচ্ছা, দেখছি।"]},
     "ta": {"ack": ["சரி,", "ஆமா,", "ஓகே,"], "fillers": ["அதாவது", "பாருங்க", "அப்புறம்"],
@@ -36,7 +39,8 @@ FILLERS: dict[str, dict[str, list[str]]] = {
     "kn": {"ack": ["ಸರಿ,", "ಹೌದು,"], "fillers": ["ಅಂದ್ರೆ", "ನೋಡಿ"], "thinking": ["ಹ್ಮ್, ಒಂದು ನಿಮಿಷ."]},
     "ml": {"ack": ["ശരി,", "അതെ,"], "fillers": ["അതായത്", "നോക്കൂ"], "thinking": ["ഹ്മ്, ഒരു നിമിഷം."]},
     "mr": {"ack": ["बरं,", "हो,", "ठीक आहे,"], "fillers": ["म्हणजे", "बघा", "तर"], "thinking": ["हम्म.", "हम्म, बघा."],
-           "wait": ["एक मिनिट हं, बघूया.", "एक मिनिट, चेक करून सांगू."]},
+           "wait": ["एक मिनिट हं, बघूया.", "एक मिनिट, चेक करून सांगू."],
+           "listen": ["हो.", "बरं.", "हम्म."]},
     "gu": {"ack": ["સારું,", "હા,"], "fillers": ["એટલે", "જુઓ"], "thinking": ["હમ્મ, એક મિનિટ."]},
     "pa": {"ack": ["ਠੀਕ ਹੈ,", "ਹਾਂ ਜੀ,"], "fillers": ["ਮਤਲਬ", "ਦੇਖੋ"], "thinking": ["ਹੰਮ, ਇੱਕ ਮਿੰਟ."]},
     "od": {"ack": ["ଠିକ ଅଛି,", "ହଁ,"], "fillers": ["ମାନେ"], "thinking": ["ହମ୍, ଗୋଟେ ମିନିଟ୍।"]},
@@ -70,15 +74,25 @@ _REPEAT_PHRASES = (
     "समझ नहीं", "समझा नहीं", "समझी नहीं", "नहीं समझ", "नहीं समझा", "सुनाई नहीं", "नहीं सुनाई", "आवाज़ नहीं",
     "आवाज नहीं", "आवाज़ कट", "आवाज कट", "फिर से बोल", "दोबारा बोल", "क्या बोल रहे", "क्या बोल रही",
     "क्या बात कर रहे", "क्या बात कर रही", "कळलं नाही", "ऐकू येत नाही",
+    "क्या बोला", "क्या बोले", "क्या बोलीं", "क्या कहा", "फिर से बताइए", "फिर से बताओ", "फिर से बताइये", "दोबारा बता",
+    "एक बार और बोल", "एक बार और बता", "एक बार फिर से", "phir se bolo", "phir se boliye", "phir se batao",
+    "phir se bataiye", "dobara bolo", "dobara bataiye", "kya bola", "kya kaha", "पुन्हा सांगा", "परत सांगा",
+    "पुन्हा एकदा", "काय म्हणालात", "काय बोललात",
     "didn't get", "didn't catch", "did not get", "can't hear", "cannot hear", "not clear", "say that again",
-    "say again", "repeat", "samajh nahi", "samjha nahi", "sunai nahi", "awaz nahi",
+    "say again", "repeat", "samajh nahi", "samjha nahi", "sunai nahi", "awaz nahi", "come again", "what was that",
+    "what did you say", "once more", "one more time",
 )
-_WORD_RE = re.compile(r"[\w\u0900-\u0963\u0966-\u097F]+")  # Devanagari letters, not the danda "।"
+# A one-word "हैं?" or "जी?" with a question mark is "pardon?", the way "huh?" is in English.
+_PARDON_WORDS = {"हैं", "हैँ", "हं", "जी", "hain", "huh", "ji", "kya", "क्या", "काय", "what", "sorry", "pardon"}
+# Letters of every Indian script, with their vowel signs, but not the danda "।".
+_WORD_RE = re.compile(r"[\w\u0900-\u0963\u0966-\u0D7F\u200C\u200D]+")
 
 _CANT_HEAR_PHRASES = (
     "आवाज़ नहीं", "आवाज नहीं", "आवाज़ कट", "आवाज कट", "सुनाई नहीं", "नहीं सुनाई", "ऐकू येत नाही",
     "can't hear", "cannot hear", "can not hear", "not audible", "awaz nahi", "aawaz nahi", "sunai nahi",
-    "voice is breaking", "voice breaking",
+    "voice is breaking", "voice breaking", "आवाज़ टूट", "आवाज टूट", "आवाज़ कटिंग", "आवाज कटिंग", "आवाज़ साफ़ नहीं",
+    "आवाज साफ नहीं", "आवाज़ कम आ", "आवाज कम आ", "voice cutting", "voice is cutting", "cutting हो रही",
+    "आवाज तुटत", "आवाज येत नाही", "awaz toot", "awaz kat", "voice not clear", "voice clear नहीं",
 )
 _HELLO_WORDS = {"hello", "helo", "hallo", "हेलो", "हैलो", "हलो"}
 
@@ -180,8 +194,8 @@ async def drop_repeat_ji(sentences: AsyncIterable[str], previous: str) -> AsyncI
 # ---- Ending the call once both sides are done -------------------------------------------------------------------
 # The agent's "anything else?". A bare "नहीं, ठीक है" after it means the caller is finished.
 _ANYTHING_ELSE = (
-    "और कुछ", "कुछ और", "aur kuch", "kuch aur", "anything else", "something else", "any other",
-    "आणखी काही", "अजून काही", "बाकी काही",
+    "और कुछ", "कुछ और", "aur kuch", "kuch aur", "anything else", "something else", "any other", "anything more",
+    "और कोई", "कोई और", "और किसी", "aur koi", "koi aur", "आणखी काही", "अजून काही", "बाकी काही",
 )
 # Said by the caller, these end the conversation whatever came before.
 _CALLER_FAREWELLS = (
@@ -197,7 +211,7 @@ _DONE_PHRASES = (
 # Words that make up a bare "no / fine / thanks" reply ("नहीं Madam, ठीक है", "no no thank you").
 _NO_THANKS_CORE = {
     "नहीं", "नही", "ना", "nahi", "nahin", "no", "nope", "नाही", "nako", "नको", "thank", "thanks", "धन्यवाद",
-    "शुक्रिया", "थैंक", "थैंक्स", "fine", "done",
+    "शुक्रिया", "थैंक", "थैंक्स", "fine", "done", "nothing", "बस", "bas", "बास",
 }
 _ACK_WORDS = {
     # English and Hinglish
@@ -207,7 +221,8 @@ _ACK_WORDS = {
     "right", "alright", "perfect", "cool", "namaste",
     # Hindi
     "ठीक", "है", "हैं", "जी", "हाँ", "हां", "अच्छा", "चलो", "चलिए", "थैंक", "यू", "थैंक्स", "बाय", "धन्यवाद",
-    "शुक्रिया", "मैम", "मैडम", "सर", "ओके", "हम्म", "नमस्ते", "बिल्कुल", "बढ़िया",
+    "शुक्रिया", "मैम", "मैडम", "सर", "ओके", "हम्म", "नमस्ते", "बिल्कुल", "बढ़िया", "गया", "गई", "ho", "gaya",
+    "bhaiya", "भैया", "बस", "bas",
     # Marathi
     "हो", "आहे", "बरं", "चालेल", "ठेवते", "ठेवतो",
 }
@@ -286,9 +301,51 @@ def is_repeat_request(text: str) -> bool:
         return False
     if len(words) <= 4 and set(words) & _REPEAT_CUES and set(words) <= _REPEAT_CUES | _REPEAT_FILLER:
         return True
+    if len(words) == 1 and words[0] in _PARDON_WORDS and "?" in text:
+        return True
     joined = " ".join(words)
     return any(_words(phrase) in joined for phrase in _REPEAT_PHRASES)
 
+
+
+# ---- The caller asks the agent to wait ("एक मिनट रुकिए, देखता हूँ") ----------------------------------------------
+# They've gone to find an order number or ask someone at home. A person says "जी, ज़रूर" and waits, without a
+# "हैलो? आवाज़ आ रही है?" six seconds later.
+_HOLD_PHRASES = (
+    "एक मिनट", "एक मिनिट", "एक min", "एक सेकंड", "एक second", "दो मिनट", "ek minute", "ek min", "ek minit",
+    "ek second", "ek sec", "do minute", "one minute", "one min", "one second", "one sec", "a minute", "a second",
+    "a sec", "hold on", "please hold", "hold please", "wait", "रुकिए", "रुकिये", "रुको", "रुक", "ruko", "rukiye",
+    "rukiyega", "रुकिएगा", "थांबा", "थांब", "thamba", "होल्ड", "hold",
+)
+# The rest of a hold request: who is checking and what for. A word outside this ("wait, I didn't order that") makes
+# it something else.
+_HOLD_FILL = {
+    "हाँ", "हां", "जी", "हाँजी", "ok", "okay", "ओके", "please", "प्लीज़", "प्लीज", "just", "ज़रा", "जरा", "zara",
+    "थोड़ा", "थोडा", "thoda", "सा", "sa", "मैं", "main", "मी", "i", "me", "let", "will", "ll", "am", "देखता",
+    "देखती", "देख", "dekhta", "dekhti", "dekh", "check", "checking", "करता", "करती", "करके", "karta", "karti", "kar",
+    "कर", "हूँ", "हूं", "hu", "hoon", "हूँजी", "निकालता", "निकालती", "nikalta", "nikalti", "ढूंढता", "ढूंढती", "ढूँढता",
+    "ढूँढती", "बताता", "बताती", "batata", "batati", "लाता", "लाती", "लेता", "लेती", "पूछता", "पूछती", "बघतो", "बघते",
+    "सांगतो", "सांगते", "विचारतो", "विचारते", "हं", "haan", "ji", "sir", "madam", "mam", "maam", "सर", "मैडम", "मैम",
+    "bhaiya", "भैया", "see", "look", "find", "get", "it", "that", "ask", "line", "on", "the", "for", "बस", "bas", "अभी",
+    "abhi", "आपको", "aapko", "बताता", "number", "नंबर", "order", "ऑर्डर", "details", "डिटेल्स",
+} | {w for phrase in _HOLD_PHRASES for w in _WORD_RE.findall(phrase.lower())}
+
+
+def is_hold_request(text: str) -> bool:
+    """True when the caller only asks the agent to wait ("एक मिनट रुकिए", "hold on, let me check", "थांबा हं")."""
+    raw = (text or "").lower()
+    words = _WORD_RE.findall(raw)
+    if not words or len(words) > 10 or "?" in raw or any(ch.isdigit() for ch in raw):
+        return False
+    joined = " ".join(words)
+    return _has_phrase(joined, _HOLD_PHRASES) and set(words) <= _HOLD_FILL
+
+
+HOLD_INSTRUCTION = (
+    "The caller asked you to wait a moment while they check or fetch something. Reply with only a very short okay "
+    "in their language (\"हाँ, ज़रूर।\", \"जी, आराम से।\", \"हो, नक्की.\" or \"Sure, take your time.\") and wait. "
+    "Don't ask anything and don't add anything else."
+)
 
 
 _ORDINAL_WORDS = [
@@ -489,9 +546,132 @@ def spell_times(text: str) -> str:
     return _EN_RANGE.sub(en_range, text)
 
 
+# ---- Codes and dates, the way they're said on an Indian call -----------------------------------------------------
+# Phone numbers, PIN codes and OTPs are read in English digit words in Hindi and Marathi calls too, in groups, with
+# "double" and "triple": "nine eight seven six five, four three two one zero".
+_PHONE_RE = re.compile(r"(?<![\w.,₹+])(\+91[\s-]?|0)?([6-9]\d{4})[\s-]?(\d{5})(?![\w]|[.,]\d)")
+# A long number written in spaced groups ("1234 5678 9012", "1800 123 4567"): said group by group, as written.
+_SPACED_CODE_RE = re.compile(r"(?<![\d.,₹])\d{3,5}(?:[ -]\d{3,5}){1,3}(?!\d|[.,]\d)")
+# Six digits or more (a PIN code, an OTP, an order or Aadhaar number). Shorter runs are counts and years.
+_CODE_RE = re.compile(r"(?<![\d.,₹])\d{6,}(?!\d|[.,]\d)")
+# A four- or five-digit code right after its name: "OTP 4821", "PIN: 5521", "कोड 12345".
+_NAMED_CODE_RE = re.compile(r"(?i)(\b(?:otp|pin|code)\b|कोड|ओटीपी|पिन)([^\d\n]{0,12}?)(\d{4,5})(?!\d|[.,]\d)")
+
+
+def _spoken_digits(digits: str) -> str:
+    """"99887" → "double nine double eight seven"."""
+    out = []
+    i = 0
+    while i < len(digits):
+        run = 1
+        while i + run < len(digits) and digits[i + run] == digits[i]:
+            run += 1
+        name = _DIGIT_NAMES[int(digits[i])]
+        left = run
+        while left > 0:
+            if left == 3:
+                out.append(f"triple {name}")
+                left = 0
+            elif left >= 2:
+                out.append(f"double {name}")
+                left -= 2
+            else:
+                out.append(name)
+                left = 0
+        i += run
+    return " ".join(out)
+
+
+def _code_groups(digits: str) -> list[str]:
+    """A 10-digit mobile 5 + 5, a PIN code 3 + 3, Aadhaar 4 + 4 + 4, anything else in fours (never a lone digit)."""
+    n = len(digits)
+    if n == 10:
+        sizes = [5, 5]
+    elif n == 6:
+        sizes = [3, 3]
+    else:
+        sizes = [4] * (n // 4) + ([n % 4] if n % 4 else [])
+        if len(sizes) > 1 and sizes[-1] == 1:
+            sizes[-2:] = [3, 2]
+    groups, at = [], 0
+    for size in sizes:
+        groups.append(digits[at:at + size])
+        at += size
+    return groups
+
+
+def spell_codes(text: str) -> str:
+    """Phone numbers, PIN codes, OTPs and long codes as grouped English digit words."""
+    if not text or not any(ch.isdigit() for ch in text):
+        return text
+
+    def phone(m: re.Match) -> str:
+        prefix = (m.group(1) or "").strip(" -")
+        head = "plus nine one, " if prefix.startswith("+") else ("zero " if prefix == "0" else "")
+        return head + f"{_spoken_digits(m.group(2))}, {_spoken_digits(m.group(3))}"
+
+    def named(m: re.Match) -> str:
+        return f"{m.group(1)}{m.group(2)}{_spoken_digits(m.group(3))}"
+
+    def code(m: re.Match) -> str:
+        spoken = ", ".join(_spoken_digits(g) for g in _code_groups(m.group(0)))
+        # "ORD123456" → "ORD one two three, four five six", not "ORDone".
+        return (" " + spoken) if m.start() and m.string[m.start() - 1].isalpha() else spoken
+
+    def spaced(m: re.Match) -> str:
+        groups = re.split(r"[ -]", m.group(0))
+        if len(groups) < 3 and sum(len(g) for g in groups) < 10:
+            return m.group(0)  # "2026 1500": two numbers, not a code
+        return ", ".join(_spoken_digits(g) for g in groups)
+
+    text = _PHONE_RE.sub(phone, text)
+    text = _SPACED_CODE_RE.sub(spaced, text)
+    text = _NAMED_CODE_RE.sub(named, text)
+    return _CODE_RE.sub(code, text)
+
+
+_MONTHS = {
+    "en": ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
+           "November", "December"],
+    "hi": ["जनवरी", "फ़रवरी", "मार्च", "अप्रैल", "मई", "जून", "जुलाई", "अगस्त", "सितंबर", "अक्टूबर", "नवंबर", "दिसंबर"],
+    "mr": ["जानेवारी", "फेब्रुवारी", "मार्च", "एप्रिल", "मे", "जून", "जुलै", "ऑगस्ट", "सप्टेंबर", "ऑक्टोबर", "नोव्हेंबर",
+           "डिसेंबर"],
+}
+# Day first, as written in India. With a year "/" or "-"; without one only "dd/mm", so "6-10 PM" stays a range and
+# "1/2 kg" a fraction.
+_DATE_RE = re.compile(
+    r"(?<![\d/.-])(\d{1,2})([/.-])(\d{1,2})\2(\d{4}|\d{2})(?![\d/-]|\.\d)|(?<![\d/.-])(\d{2})/(\d{2})(?![\d/-]|\.\d)")
+_MARATHI_HINT = re.compile(r"\bते\b|वाज|संध्याकाळी|सकाळी|रात्री|आहे|आहेत|तारखेला|पर्यंत")
+
+
+def spell_dates(text: str) -> str:
+    """"21/12" → "21 December" ("21 दिसंबर" in a Hindi sentence, "21 डिसेंबर" in Marathi). The voice says the day
+    and year as numbers; "21/12" was read as "twenty one slash twelve"."""
+    if not text or "/" not in text and "-" not in text and "." not in text:
+        return text
+    if _DEVANAGARI.search(text):
+        months = _MONTHS["mr" if _MARATHI_HINT.search(text) else "hi"]
+    else:
+        months = _MONTHS["en"]
+
+    def date(m: re.Match) -> str:
+        if m.group(1):
+            day, month, year = int(m.group(1)), int(m.group(3)), m.group(4)
+        else:
+            day, month, year = int(m.group(5)), int(m.group(6)), ""
+        if not (1 <= day <= 31 and 1 <= month <= 12):
+            return m.group(0)
+        if len(year) == 2:
+            year = "20" + year
+        return f"{day} {months[month - 1]}" + (f" {year}" if year else "")
+
+    return _DATE_RE.sub(date, text)
+
+
 def spell_spoken_numbers(text: str) -> str:
     """Hindi TTS reads '₹59' or '59 रुपये' as उनसठ. Expand amounts (₹ before or a rupee word after) to English words,
-    with paise for a decimal, and times to words the voice reads naturally."""
+    with paise for a decimal; dates to "21 December"; phone numbers, PIN codes and OTPs to grouped digit words; and
+    times to words the voice reads naturally."""
     if not text:
         return text
 
@@ -502,7 +682,8 @@ def spell_spoken_numbers(text: str) -> str:
     def suffixed(match: re.Match) -> str:
         return _rupees_words(match.group(1), (match.group(2) or "")[1:])
 
-    return spell_times(_RUPEE_SUFFIX_RE.sub(suffixed, _RUPEE_RE.sub(rupee, text)))
+    text = _RUPEE_SUFFIX_RE.sub(suffixed, _RUPEE_RE.sub(rupee, text))
+    return spell_times(spell_codes(spell_dates(text)))
 
 
 async def spell_ordinals_stream(chunks: AsyncIterable[str]) -> AsyncIterator[str]:
@@ -535,6 +716,15 @@ aahe ahe nahi kay kadhi tumhi mala udya sakali sandhyakali chalel bara
 _HINDI_WORDS = set("""
 है हैं था थी थे नहीं मुझे मेरा मेरी मेरे क्या कब कहाँ कैसे कितना कितने चाहिए करना करवाना करवाने कराना
 कल हाँ हां जी आप आपका आपकी हम हमें वो वह ये यह और लेकिन तो भी गया गई दो दीजिए बताइए कपड़े पता वही
+""".split())
+# Hindi function words and verbs as written in English letters. Not "to", "me", "main", "par", "ho": English words
+# or names too.
+_ROMAN_HINDI_WORDS = set("""
+hai hain tha thi nahi nahin nhi mujhe mujhko mera meri mere hamara hamari humko kya kab kahan kaise kitna kitne
+kitni kyun kyon chahiye chahte chahta chahti karna karni karne karo kariye kijiye karwana karwani aap aapka aapki
+aapke aapko hum haan ji gaya gayi gaye raha rahi rahe hoga hogi wala wali wale abhi bhi aur lekin kal parso bata
+batao bataiye bataye dijiye diya dena dekh dekhiye samajh ruko rukiye accha achha theek thik matlab yeh woh ki ka ke
+ko mein se kuch koi bahut
 """.split())
 # Codes read out as English digit-words, and "oh" for zero. Not English speech by themselves.
 _DIGIT_WORDS = {
@@ -576,6 +766,11 @@ def detect_language(text: str, *, min_words: int = 1) -> str | None:
         return "mr"
     if devanagari and len(devanagari) >= len(latin) / 2:
         return "hi" if (hindi or len(devanagari) >= 2) else None
+    # Hindi in English letters ("mujhe order cancel karna hai"), as a recognizer in translit or codemix mode writes
+    # it: still Hindi, so the agent answers in Hinglish instead of switching to English.
+    roman_hindi = sum(w in _ROMAN_HINDI_WORDS for w in latin)
+    if roman_hindi >= 2 and roman_hindi > sum(w in _ENGLISH_FUNCTION_WORDS for w in latin):
+        return "hi"
     if (
         len(latin) >= 3
         and len(latin) >= 3 * len(devanagari)
@@ -684,6 +879,11 @@ def closing_line(language: str, last_heard: str = "", *, chat: bool = False) -> 
 
 def fillers_for(language: str) -> dict[str, list[str]]:
     return FILLERS.get(language, FILLERS["en"])
+
+
+def listening_phrases(language: str) -> list[str]:
+    """Soft "हाँ", "अच्छा", "mm-hmm" for the caller's pauses mid-thought; none for languages without a list."""
+    return list(FILLERS.get(language, {}).get("listen") or [])
 
 
 def wait_phrases(language: str) -> list[str]:

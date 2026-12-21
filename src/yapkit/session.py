@@ -28,13 +28,15 @@ from .clip_cache import NoClipCache
 from .config import SessionConfig
 from .events import TurnMetrics, emit, emit_soon
 from .fillers import (
-    CUT_OFF_MARK, GOODBYE_PROMPT, HELLO_LINE, LANGUAGE_LOCK_NOTE, LANGUAGE_NOTE, REPLY_FAILED_LINE, SILENT_GOODBYE_LINE,
-    closing_line, detect_language, drop_reflex_thanks, drop_repeat_ji, fillers_for, is_agent_farewell, is_bare_ack,
-    is_goodbye_ack, is_lead_in, language_request, wait_phrases,
+    CUT_OFF_MARK, GOODBYE_PROMPT, HELLO_LINE, HOLD_INSTRUCTION, LANGUAGE_LOCK_NOTE, LANGUAGE_NOTE, REPLY_FAILED_LINE,
+    SILENT_GOODBYE_LINE, closing_line, detect_language, drop_reflex_thanks, drop_repeat_ji, fillers_for,
+    is_agent_farewell, is_bare_ack, is_goodbye_ack, is_hold_request, is_lead_in, language_request, listening_phrases,
+    wait_phrases,
 )
 from .listening import asks, endpoint_delay, is_backchannel, same_words, turn_hint, word_count
 from .mixer import OutputMixer
-from .pcm import RATE
+from .pcm import RATE, trailing_silence_s, trim_leading_silence
+from .polish import Pronunciations, add_style_note, vary_openers
 from .speech import END_CALL_TOOL, SpeechError, sentences
 from .turn_detector import DONE_THRESHOLD, SmartTurn
 from .vad import CallerFilter, SileroVAD
@@ -74,6 +76,12 @@ _WRAP_UP_S = 120
 _DEADLINE_GRACE_S = 25
 # A person on the phone checks the line after a few seconds of silence, long before the agent's away check.
 _HELLO_AFTER_S = 6.5
+# Listening sounds: only after the caller has talked this long in the turn, this far into their pause, at most this
+# often, and this loud next to the agent's speech.
+_LISTEN_AFTER_SPEECH_S = 3.5
+_LISTEN_INTO_PAUSE_S = 0.45
+_LISTEN_EVERY_S = 6.0
+_LISTEN_VOLUME = 0.6
 # Tool calls one reply may make before it must answer.
 TOOL_ROUNDS = 6
 CLIP_FRAME = int(RATE * 0.04) * 2  # 40 ms of 16 kHz PCM16, the size the voice streams in
@@ -150,6 +158,9 @@ class _Fillers:
     def waiting(self, language: str) -> list[str]:
         return wait_phrases(language)
 
+    def listening(self, language: str) -> list[str]:
+        return listening_phrases(language)
+
 
 class _ReplyLLM:
     """Wraps a model that only returns whole replies (`async reply(messages) -> str`)."""
@@ -193,6 +204,10 @@ class VoiceSession:
         if messages is None:
             messages = [{"role": "system", "content": instructions}] if instructions else []
         self.messages: list[dict] = messages
+        if self.config.spoken_style:
+            add_style_note(self.messages, self.config.follow_languages if self.config.multilingual
+                           else (self.config.language,))
+        self.pronounce = Pronunciations(self.config.pronunciations)
         self.state = state or SessionState()
         self.label = label or "session"
         self.now = now or _local_now
@@ -218,6 +233,10 @@ class VoiceSession:
         self._last_filler_turn = -10
         self._filler_clips: dict[str, list[bytes]] = {}  # by language, so an English caller doesn't hear "एक second"
         self._wait_clips: dict[str, list[bytes]] = {}  # "one moment, let me check", played while a tool runs
+        self._listen_clips: dict[str, list[tuple[str, bytes]]] = {}  # soft "हाँ" in the caller's pauses
+        self._last_pick: dict[str, int] = {}  # the clip each kind played last, so none plays twice in a row
+        self._listen_task: asyncio.Task | None = None
+        self._last_listen_at = 0.0
         self.caller_lang = ""
         self.locked_lang = ""  # a language they asked for; detection from later sentences doesn't override it
         self._side_tasks: set[asyncio.Task] = set()
@@ -268,6 +287,8 @@ class VoiceSession:
         self._pre_attempts = 0
         self._hangup_at: float | None = None
         self._hello_turn = -1  # the caller turn after which the line was last checked with "हैलो?"
+        # The caller asked the agent to wait ("एक मिनट रुकिए"): silence is expected until they speak again.
+        self._holding = False
         self._server_windows: list[tuple[float, float]] = []
         self._endpointing_reported: tuple | None = None
         min_short = float(self.config.min_endpointing_delay)
@@ -338,6 +359,15 @@ class VoiceSession:
         if self.cancel.is_set() or not pcm:
             return
         self.mixer.push(pcm)
+
+    def pick(self, kind: str, clips: list):
+        """A random clip, never the one this kind played last time."""
+        if len(clips) == 1:
+            return clips[0]
+        last = self._last_pick.get(kind)
+        index = random.choice([i for i in range(len(clips)) if i != last])
+        self._last_pick[kind] = index
+        return clips[index]
 
     def spawn(self, coro) -> None:
         task = asyncio.create_task(_guarded(coro))
@@ -423,7 +453,7 @@ class VoiceSession:
                         break
                     await self.play(frame)
                 return
-            async for frame in self.tts.synthesize(text):
+            async for frame in self.tts.synthesize(self.pronounce(text)):
                 if self.cancel.is_set():
                     break
                 heard += frame
@@ -438,17 +468,25 @@ class VoiceSession:
         """Thinking fillers ("हम्म, देखिए।") for this voice: from the disk cache, or made once on a separate voice
         connection. Making them on the call's own connection held it for the first seconds of every call."""
         language = language or self.config.language
-        if not self.config.thinking_fillers or language in self._filler_clips:
+        if not (self.config.thinking_fillers or self.config.listening_sounds) or language in self._filler_clips:
             return
-        kinds = [(self.fillers.thinking(language), self._filler_clips.setdefault(language, []))]
-        if self.agent.uses_wait_lines:
-            kinds.append((self.fillers.waiting(language), self._wait_clips.setdefault(language, [])))
+        thinking = self._filler_clips.setdefault(language, [])  # also marks this language as prepared
+        kinds = []
+        if self.config.thinking_fillers:
+            kinds.append((self.fillers.thinking(language), thinking))
+            if self.agent.uses_wait_lines:
+                kinds.append((self.fillers.waiting(language), self._wait_clips.setdefault(language, [])))
+        if self.config.listening_sounds:
+            listening = getattr(self.fillers, "listening", None)
+            phrases = list(listening(language) if listening else [])
+            kinds.append((phrases, self._listen_clips.setdefault(language, [])))
         missing = []
         for phrases, clips in kinds:
+            labelled = clips is self._listen_clips.get(language)
             for phrase in phrases:
                 saved = await asyncio.to_thread(self.clip_cache.load, self.clip_cache.key(self.voice_key, phrase))
                 if saved:
-                    clips.append(saved)
+                    clips.append((phrase, saved) if labelled else saved)
                 else:
                     missing.append((phrase, clips))
         if not missing:
@@ -464,7 +502,7 @@ class VoiceSession:
                     logger.warning("could not pre-synthesize filler %r", phrase, exc_info=True)
                     continue
                 if clip:
-                    clips.append(clip)
+                    clips.append((phrase, clip) if clips is self._listen_clips.get(language) else clip)
                     await asyncio.to_thread(self.clip_cache.save, self.clip_cache.key(self.voice_key, phrase), clip)
         finally:
             if side is not self.tts:
@@ -567,6 +605,9 @@ class VoiceSession:
         turn.caller_done = agent.caller_done(turn)
         if not turn.instruction:
             turn.instruction = agent.instruction(turn)
+        holding = bool(user_text) and is_hold_request(user_text)
+        if holding and not turn.instruction:
+            turn.instruction = HOLD_INSTRUCTION
         if turn.instruction:
             convo.append({"role": "system", "content": turn.instruction})
         multilingual = config.multilingual
@@ -597,6 +638,9 @@ class VoiceSession:
         waited = False  # "one moment, let me check" plays at most once per reply
         # Voices that can continue one take across sentences read the whole reply as one.
         voice_reply = self.tts.open_reply() if hasattr(self.tts, "open_reply") else None
+        # Otherwise each sentence's leading silence is trimmed and sentences get a chosen pause between them.
+        pause_s = max(0, int(config.sentence_pause_ms)) / 1000 if voice_reply is None else 0.0
+        tail_s: float | None = None  # silence the previous sentence ended in; None before the first
 
         def heard_something() -> None:
             if metrics:
@@ -614,7 +658,7 @@ class VoiceSession:
             self._last_filler_turn = self.user_turns
             heard_something()
             await self.set_ui("speaking")
-            await self.play(random.choice(clips))
+            await self.play(self.pick(f"thinking:{self.language}", clips))
             # Keep the keyboard going behind the filler until the real answer arrives.
             self.mixer.thinking = True
             await emit(self.events, "on_filler", "thinking", self.language)
@@ -634,7 +678,7 @@ class VoiceSession:
                 self.messages.append({"role": "user", "content": extra})
             self.cancel.clear()
             await self.set_ui("thinking")
-            if filler_ok and user_text and self.user_turns >= 1:
+            if filler_ok and user_text and self.user_turns >= 1 and not holding:
                 filler_watch = asyncio.ensure_future(fill_silence())
 
         commit_task = asyncio.ensure_future(commit())
@@ -667,7 +711,7 @@ class VoiceSession:
 
         async def say(sentence: str) -> bool:
             """Speak one sentence. Returns False once the reply has been interrupted."""
-            nonlocal spoken, agen, first_audio
+            nonlocal spoken, agen, first_audio, tail_s
             if self.cancel.is_set():
                 return False
             spoken = f"{spoken} {sentence}".strip()
@@ -675,7 +719,13 @@ class VoiceSession:
                 "type": "transcript", "id": f"a{len(self.state.transcript)+1}",
                 "role": "assistant", "text": spoken, "final": False,
             })
-            voice = self.tts.synthesize(sentence, reply=voice_reply) if voice_reply is not None else self.tts.synthesize(sentence)
+            text = self.pronounce(sentence)
+            if voice_reply is not None:
+                voice = self.tts.synthesize(text, reply=voice_reply)
+            else:
+                voice = self.tts.synthesize(text)
+                if pause_s:
+                    voice = trim_leading_silence(voice)
             agen = voice.__aiter__()
             try:
                 frame = await agen.__anext__()
@@ -692,14 +742,24 @@ class VoiceSession:
                     metrics.tts_first_at = time.monotonic()
                 heard_something()
                 await self.set_ui("speaking")
+            if pause_s and tail_s is not None:
+                # A person pauses between sentences; a voice leaves whatever silence it happened to make.
+                gap = random.uniform(0.8, 1.2) * pause_s - tail_s - self.mixer.silent_for()
+                if gap > 0.02:
+                    await self.play(b"\x00\x00" * int(RATE * gap))
             part = [sentence, self.mixer.pushed_bytes, None]
             parts.append(part)
+            ending = bytearray(frame)
             await self.play(frame)
             async for frame in agen:
                 if self.cancel.is_set():
                     return False
+                ending += frame
+                if len(ending) > RATE:  # the last half second is enough to measure the silence it ends on
+                    del ending[: len(ending) - RATE]
                 await self.play(frame)
             part[2] = self.mixer.pushed_bytes
+            tail_s = trailing_silence_s(bytes(ending))
             agen = None
             return True
 
@@ -711,7 +771,8 @@ class VoiceSession:
             for round_i in range(TOOL_ROUNDS):
                 found_tools.clear()
                 spoken_stream = drop_reflex_thanks(sentences(token_stream(history, use_tools)))
-                async for sentence in drop_repeat_ji(spoken_stream, previous_line):
+                spoken_stream = vary_openers(drop_repeat_ji(spoken_stream, previous_line), previous_line)
+                async for sentence in spoken_stream:
                     await commit_task
                     if not await say(sentence):
                         interrupted = True
@@ -732,7 +793,7 @@ class VoiceSession:
                     self._last_filler_turn = self.user_turns
                     heard_something()
                     await self.set_ui("speaking")
-                    await self.play(random.choice(waits_now))
+                    await self.play(self.pick(f"wait:{self.language}", waits_now))
                     self.mixer.thinking = True
                     await emit(self.events, "on_filler", "wait", self.language)
                 turn.said_before_tools = spoken
@@ -865,6 +926,35 @@ class VoiceSession:
             self._eou_task.cancel()
         self._eou_task = None
         self._check_started = False
+        self._stop_listening_sound()
+
+    def _stop_listening_sound(self) -> None:
+        if self._listen_task is not None and not self._listen_task.done():
+            self._listen_task.cancel()
+        self._listen_task = None
+        self.mixer.stop_overlay()
+
+    def _maybe_listening_sound(self, tid: int, end_at: float) -> None:
+        """The caller has talked a while and paused mid-thought: a soft "हाँ" a little into the pause, the way a
+        person on the phone shows they're following. Played on its own layer, so it is never a reply."""
+        clips = self._listen_clips.get(self.language) or []
+        if (not self.config.listening_sounds or not clips or self._speech_s < _LISTEN_AFTER_SPEECH_S
+                or self.busy() or self.mixer.paused or self._holding or self.uninterruptible
+                or time.monotonic() - self._last_listen_at < _LISTEN_EVERY_S):
+            return
+
+        async def play() -> None:
+            await _sleep_until(end_at + _LISTEN_INTO_PAUSE_S)
+            if tid != self._turn_id or self._voiced or self.busy():
+                return
+            phrase, clip = self.pick(f"listen:{self.language}", clips)
+            self._last_listen_at = time.monotonic()
+            self.mixer.overlay(clip, _LISTEN_VOLUME)
+            await emit(self.events, "on_listening_sound", phrase, self.language)
+
+        if self._listen_task is not None and not self._listen_task.done():
+            self._listen_task.cancel()
+        self._listen_task = asyncio.create_task(_guarded(play()))
 
     def _forget_preemptive(self) -> None:
         self._pre_task = self._pre_gate = self._pre_metrics = None
@@ -916,8 +1006,9 @@ class VoiceSession:
         return False
 
     def is_listening(self, text: str) -> bool:
-        """Only "हाँ", "हम्म", "अच्छा" while the agent talks: the caller is following along, so the agent goes on."""
-        return is_backchannel(text) and not self._answers_agent()
+        """Only "हाँ", "हम्म", "अच्छा" while the agent talks: the caller is following along, so the agent goes on.
+        Before their first turn a "हेलो?" counts too: the line just connected and the greeting should carry on."""
+        return is_backchannel(text, greeting=self.user_turns == 0) and not self._answers_agent()
 
     async def _keep_talking(self, text: str) -> None:
         logger.info("%s: kept talking over %r", self.label, text)
@@ -961,6 +1052,7 @@ class VoiceSession:
 
     async def _commit_turn(self, text: str, end_at: float, eou_prob: float | None = None) -> None:
         self._eou_task = None  # from here on the commit must not be cancelled by new audio
+        self._stop_listening_sound()
         self._reset_turn()
         if self.state.transferred:
             return  # they're with a person now; the agent has left the call
@@ -969,6 +1061,9 @@ class VoiceSession:
         self.state.away_count = 0
         now = time.monotonic()
         await emit(self.events, "on_turn_end", text, eou_prob)
+        self._holding = is_hold_request(text)
+        if self._holding:
+            await emit(self.events, "on_caller_hold", text)
         if self.busy() or self.mixer.paused:
             await self.stop_agent()
         if (self.state.hangup_after or self.goodbye_said) and is_goodbye_ack(text):
@@ -1045,6 +1140,8 @@ class VoiceSession:
                 delay = self._short_pause if done else self._long_pause
             else:
                 delay = endpoint_delay(text, self._short_pause, self._long_pause)
+            if delay > self._short_pause:
+                self._maybe_listening_sound(tid, end_at)
             self._maybe_preempt(text, end_at, prob)
             await _sleep_until(end_at + delay)
         except asyncio.CancelledError:
@@ -1354,7 +1451,13 @@ class VoiceSession:
                 if self.ui_state != "listening" and not state.hangup_after:
                     await self.set_ui("listening")
                 waiting_quietly = time.monotonic() < state.quiet_until
-                if (
+                if self._holding:
+                    # They went to fetch something: wait like a person would, then check in once, gently.
+                    if not self.in_speech and self.quiet_s >= float(config.hold_wait):
+                        self.quiet_s = 0.0
+                        self._holding = False
+                        await self.schedule(self.reply("", extra=config.hold_nudge))
+                elif (
                     config.hello_check and not self.in_speech and not waiting_quietly
                     and self._hello_turn != self.user_turns and state.away_count == 0
                     and not state.hangup_after and not self.goodbye_said and not self.uninterruptible
@@ -1363,7 +1466,7 @@ class VoiceSession:
                     self._hello_turn = self.user_turns
                     await self.check_line()
                     continue
-                if not self.in_speech and self.quiet_s >= (away_after * 3 if waiting_quietly else away_after):
+                elif not self.in_speech and self.quiet_s >= (away_after * 3 if waiting_quietly else away_after):
                     self.quiet_s = 0.0
                     if waiting_quietly:
                         # Silence is expected (they're reading a code): check in gently, never hang up on them.

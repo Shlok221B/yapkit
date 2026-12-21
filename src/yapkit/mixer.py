@@ -169,6 +169,9 @@ class OutputMixer:
         self._typing_start = 0.0
         self._typing_gain = 0.0
         self._typing_tail = 1.0
+        # A short sound mixed over everything else, not counted as speech (a listening "हाँ" in the caller's pause).
+        self._overlay: np.ndarray | None = None
+        self._overlay_pos = 0
         self._task: asyncio.Task | None = None
 
     def start(self) -> None:
@@ -220,6 +223,33 @@ class OutputMixer:
     def push(self, pcm: bytes) -> None:
         self._speech.extend(pcm)
         self.pushed_bytes += len(pcm)
+
+    def overlay(self, pcm: bytes, volume: float = 1.0) -> None:
+        """Play a short sound on its own layer. It is not speech: it doesn't move the speech counters, isn't paused or
+        cleared with speech, and doesn't make `speech_audible` true."""
+        samples = np.frombuffer(pcm[: len(pcm) - len(pcm) % 2], dtype="<i2").astype(np.float32) / 32768.0
+        self._overlay = samples * float(volume) if len(samples) else None
+        self._overlay_pos = 0
+
+    def stop_overlay(self) -> None:
+        """Fade the overlay out over 20 ms (a hard stop clicks)."""
+        clip = self._overlay
+        if clip is None:
+            return
+        fade = int(RATE * 0.02)
+        tail = clip[self._overlay_pos:self._overlay_pos + fade]
+        self._overlay = tail * np.linspace(1.0, 0.0, len(tail), dtype=np.float32) if len(tail) else None
+        self._overlay_pos = 0
+
+    @property
+    def overlay_playing(self) -> bool:
+        return self._overlay is not None
+
+    def silent_for(self) -> float:
+        """Seconds since the last speech frame played; 0 while speech is queued or playing."""
+        if self._speech and not self._paused:
+            return 0.0
+        return max(0.0, time.monotonic() - self._speech_until) if self._speech_until else 0.0
 
     def speech_audible(self, tail: float = 0.0) -> bool:
         if self._paused:
@@ -344,6 +374,13 @@ class OutputMixer:
         part = self._typing_frame(frame_time, has_speech)
         if part is not None:
             mix += part
+            audible = True
+        if self._overlay is not None:
+            piece = self._overlay[self._overlay_pos:self._overlay_pos + _FRAME]
+            mix[: len(piece)] += piece
+            self._overlay_pos += _FRAME
+            if self._overlay_pos >= len(self._overlay):
+                self._overlay = None
             audible = True
         if not audible:
             return
