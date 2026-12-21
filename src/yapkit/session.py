@@ -31,12 +31,12 @@ from .fillers import (
     CUT_OFF_MARK, GOODBYE_PROMPT, HELLO_LINE, HOLD_INSTRUCTION, LANGUAGE_LOCK_NOTE, LANGUAGE_NOTE, REPLY_FAILED_LINE,
     SILENT_GOODBYE_LINE, closing_line, detect_language, drop_reflex_thanks, drop_repeat_ji, fillers_for,
     is_agent_farewell, is_bare_ack, is_goodbye_ack, is_hold_request, is_lead_in, language_request, listening_phrases,
-    wait_phrases,
+    reaction, reaction_phrases, wait_phrases,
 )
 from .listening import asks, endpoint_delay, is_backchannel, same_words, turn_hint, word_count
 from .mixer import OutputMixer
-from .pcm import RATE, trailing_silence_s, trim_leading_silence
-from .polish import Pronunciations, add_style_note, vary_openers
+from .pcm import RATE, trailing_silence_s, trim_clip, trim_leading_silence
+from .polish import Pronunciations, add_style_note, after_filler, vary_openers
 from .speech import END_CALL_TOOL, SpeechError, sentences
 from .turn_detector import DONE_THRESHOLD, SmartTurn
 from .vad import CallerFilter, SileroVAD
@@ -150,10 +150,14 @@ class SessionState:
 
 
 class _Fillers:
-    """Thinking fillers and "one moment" lines by language, from yapkit.fillers."""
+    """Sounds before an answer, "one moment" lines and listening words by language, from yapkit.fillers."""
 
     def thinking(self, language: str) -> list[str]:
         return fillers_for(language)["thinking"]
+
+    def reactions(self, language: str) -> dict[str, list[str]]:
+        """By the kind of turn they answer: "thinking" ("हम्म"), "noted" ("जी"), "sorry" ("ओह")."""
+        return reaction_phrases(language)
 
     def waiting(self, language: str) -> list[str]:
         return wait_phrases(language)
@@ -231,7 +235,9 @@ class VoiceSession:
         self.reply_task: asyncio.Task | None = None
         self.user_turns = 0
         self._last_filler_turn = -10
-        self._filler_clips: dict[str, list[bytes]] = {}  # by language, so an English caller doesn't hear "एक second"
+        self._last_filler_kind = ""
+        # By language, then by reaction kind ("thinking", "noted", "sorry"), so an English caller doesn't hear "जी".
+        self._filler_clips: dict[str, dict[str, list[bytes]]] = {}
         self._wait_clips: dict[str, list[bytes]] = {}  # "one moment, let me check", played while a tool runs
         self._listen_clips: dict[str, list[tuple[str, bytes]]] = {}  # soft "हाँ" in the caller's pauses
         self._last_pick: dict[str, int] = {}  # the clip each kind played last, so none plays twice in a row
@@ -465,15 +471,18 @@ class VoiceSession:
             part[2] = self.mixer.pushed_bytes
 
     async def prepare_fillers(self, language: str = "") -> None:
-        """Thinking fillers ("हम्म, देखिए।") for this voice: from the disk cache, or made once on a separate voice
-        connection. Making them on the call's own connection held it for the first seconds of every call."""
+        """Sounds before an answer ("हम्म", "जी", "ओह") for this voice: from the disk cache, or made once on a separate
+        voice connection. Making them on the call's own connection held it for the first seconds of every call."""
         language = language or self.config.language
         if not (self.config.thinking_fillers or self.config.listening_sounds) or language in self._filler_clips:
             return
-        thinking = self._filler_clips.setdefault(language, [])  # also marks this language as prepared
+        reactions = self._filler_clips.setdefault(language, {})  # also marks this language as prepared
         kinds = []
         if self.config.thinking_fillers:
-            kinds.append((self.fillers.thinking(language), thinking))
+            by_kind = getattr(self.fillers, "reactions", None)
+            phrases_by_kind = by_kind(language) if by_kind else {"thinking": self.fillers.thinking(language)}
+            for kind, phrases in phrases_by_kind.items():
+                kinds.append((phrases, reactions.setdefault(kind, [])))
             if self.agent.uses_wait_lines:
                 kinds.append((self.fillers.waiting(language), self._wait_clips.setdefault(language, [])))
         if self.config.listening_sounds:
@@ -486,6 +495,7 @@ class VoiceSession:
             for phrase in phrases:
                 saved = await asyncio.to_thread(self.clip_cache.load, self.clip_cache.key(self.voice_key, phrase))
                 if saved:
+                    saved = trim_clip(saved)
                     clips.append((phrase, saved) if labelled else saved)
                 else:
                     missing.append((phrase, clips))
@@ -502,6 +512,7 @@ class VoiceSession:
                     logger.warning("could not pre-synthesize filler %r", phrase, exc_info=True)
                     continue
                 if clip:
+                    clip = trim_clip(clip)
                     clips.append((phrase, clip) if clips is self._listen_clips.get(language) else clip)
                     await asyncio.to_thread(self.clip_cache.save, self.clip_cache.key(self.voice_key, phrase), clip)
         finally:
@@ -646,22 +657,35 @@ class VoiceSession:
             if metrics:
                 metrics.heard_something()
 
+        # The sound a person would make first depends on what they just heard: "जी" after a detail, "ओह" after a
+        # problem, "हम्म" after a question, and nothing before answering a bare "हाँ" or a thank you.
+        filler_kind = reaction(user_text, self.last_agent_line()) if user_text else ""
+        filler_said = False
+        voicing = False  # the first sentence has gone to the voice, so its audio is a moment away
+
         async def fill_silence() -> None:
-            """Nothing has played this long after their turn: a short "हम्म" while the model is still writing, the
-            way a person makes a sound before they answer. Timed from the commit, so it also covers the model's
-            wait, not only the voice's."""
+            """Nothing has played this long after their turn: a short sound while the model is still writing, the way
+            a person reacts before they answer. Timed from the commit, so it also covers the model's wait, not only
+            the voice's. Never once the answer is on its way: then it would only push the answer back."""
+            nonlocal filler_said
             await asyncio.sleep(threshold)
-            clips = self._filler_clips.get(self.language) or []
-            if (first_audio or waited or not clips or self.cancel.is_set() or self.mixer.paused or self.audible()
-                    or self.user_turns - self._last_filler_turn < 2):
+            clips = (self._filler_clips.get(self.language) or {}).get(filler_kind) or []
+            if (first_audio or voicing or waited or not clips or self.cancel.is_set() or self.mixer.paused
+                    or self.audible()):
                 return
+            # A "हम्म" before every answer sounds like a habit; a "जी" for each detail the caller gives does not.
+            if (filler_kind == "thinking" and self._last_filler_kind == "thinking"
+                    and self.user_turns - self._last_filler_turn < 2):
+                return
+            filler_said = True
             self._last_filler_turn = self.user_turns
+            self._last_filler_kind = filler_kind
             heard_something()
+            await self.play(self.pick(f"{filler_kind}:{self.language}", clips))
             await self.set_ui("speaking")
-            await self.play(self.pick(f"thinking:{self.language}", clips))
             # Keep the keyboard going behind the filler until the real answer arrives.
             self.mixer.thinking = True
-            await emit(self.events, "on_filler", "thinking", self.language)
+            await emit(self.events, "on_filler", filler_kind, self.language)
 
         async def commit() -> None:
             nonlocal committed, filler_watch
@@ -711,9 +735,14 @@ class VoiceSession:
 
         async def say(sentence: str) -> bool:
             """Speak one sentence. Returns False once the reply has been interrupted."""
-            nonlocal spoken, agen, first_audio, tail_s
+            nonlocal spoken, agen, first_audio, tail_s, voicing
             if self.cancel.is_set():
                 return False
+            if filler_said and not voicing:
+                sentence = after_filler(sentence)  # "जी।" played: don't open with "अच्छा," as well
+            voicing = True
+            if not sentence:
+                return True
             spoken = f"{spoken} {sentence}".strip()
             await self.transport.send_json({
                 "type": "transcript", "id": f"a{len(self.state.transcript)+1}",
@@ -791,6 +820,7 @@ class VoiceSession:
                     # isn't silent while the tool answers and the reply is written. The keyboard keeps going after.
                     waited = True
                     self._last_filler_turn = self.user_turns
+                    self._last_filler_kind = "wait"
                     heard_something()
                     await self.set_ui("speaking")
                     await self.play(self.pick(f"wait:{self.language}", waits_now))

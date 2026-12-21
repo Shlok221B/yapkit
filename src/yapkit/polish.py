@@ -143,6 +143,24 @@ def opener(text: str) -> str:
     return _SAME_OPENER.get(word, word)
 
 
+# After a "जी।" or "ओह…" has played, a reply opening with "अच्छा," or "जी," says the same thing twice.
+_AFTER_SOUND = re.compile(
+    r"^\s*(?:जी हाँ|जी हां|हाँ जी|हां जी|अच्छा जी|ठीक है जी|ठीक है|ठीक आहे|अच्छा|हाँ|हां|ओके|बरं|हो|जी|ओह|अरे|हम्म|"
+    r"okay|ok|sure|got it|right|alright|oh|ah|hmm|achha|acha|theek hai)\s*[,।.!…]+\s*",
+    re.IGNORECASE,
+)
+
+
+def after_filler(sentence: str) -> str:
+    """The reply's first sentence without an acknowledgement the filler already made ("अच्छा, आपका order…" after
+    "जी।" becomes "आपका order…"). "" when the sentence was only that."""
+    match = _AFTER_SOUND.match(sentence or "")
+    if not match:
+        return sentence
+    rest = sentence[match.end():].strip()
+    return rest[:1].upper() + rest[1:] if rest else ""
+
+
 async def vary_openers(sentences: AsyncIterable[str], previous: str) -> AsyncIterator[str]:
     """Drop "Great question" always, and an opener the previous reply also started with ("अच्छा, ..." twice in a
     row). An opener alone is kept if nothing follows it."""

@@ -179,3 +179,49 @@ async def test_the_voice_gets_pronunciations_and_the_model_gets_the_style_note()
     assert result.transcript[-1]["text"] == "Welcome to Skitre. How can I help?"
     system = [m["content"] for m in replay.llm.requests[0] if m["role"] == "system"]
     assert system[0] == "You are a helpful assistant." and system[1].startswith("How to talk on this call.")
+
+
+class _SlowLLM:
+    """A model that takes `delay` seconds before its first word, so a filler has a gap to fill."""
+
+    def __init__(self, replies, delay: float) -> None:
+        self.replies = list(replies)
+        self.delay = delay
+        self.requests: list[list[dict]] = []
+
+    async def stream(self, messages, tools=None):
+        import asyncio
+        self.requests.append(list(messages))
+        await asyncio.sleep(self.delay)
+        for word in (self.replies.pop(0) if self.replies else "ठीक है।").split(" "):
+            yield "text", word + " "
+
+
+def _filler_config(**overrides):
+    values = dict(
+        language="hi", greet_first=False, thinking_fillers=True, thinking_filler_ms=300, turn_detection="vad",
+        hello_check=False, min_endpointing_delay=0.3, max_endpointing_delay=0.8, preemptive_generation=False,
+        record=False,
+    )
+    values.update(overrides)
+    return SessionConfig(**values)
+
+
+async def test_a_slow_answer_gets_a_sound_that_fits_and_does_not_repeat_it():
+    replay = Replay(config=_filler_config())
+    replay.llm = _SlowLLM(["अरे, sorry, मैं अभी check करती हूँ।"], delay=1.2)
+    result = await replay.run([Speech(0.8, heard="मेरा order अभी तक नहीं आया"), Silence(3.5)])
+    assert result.args("on_filler") == [("sorry", "hi")]
+    assert result.said[-1] == "Sorry, मैं अभी check करती हूँ।"  # the "अरे" already played
+    assert result.transcript[-1]["text"] == "Sorry, मैं अभी check करती हूँ।"
+
+
+async def test_no_filler_before_a_quick_answer_or_a_bare_yes():
+    quick = Replay(config=_filler_config())
+    quick.llm = _SlowLLM(["कल आएगा।"], delay=0.0)
+    result = await quick.run([Speech(0.8, heard="मेरा order कब आएगा?"), Silence(2.0)])
+    assert not result.happened("on_filler")
+    yes = Replay(config=_filler_config())
+    yes.llm = _SlowLLM(["ठीक है, कल भेज देंगे।"], delay=1.2)
+    result = await yes.run([Speech(0.5, heard="हाँ जी"), Silence(3.0)])
+    assert not result.happened("on_filler")

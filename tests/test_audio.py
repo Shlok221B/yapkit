@@ -79,3 +79,14 @@ def test_a_sentence_starts_on_its_first_sound():
     assert closed == [True]
     assert abs(trailing_silence_s(word + silence) - 0.25) < 0.001
     assert trailing_silence_s(word) == 0.0
+
+
+def test_a_filler_clip_is_cut_to_its_sound():
+    from yapkit.pcm import RATE, trim_clip
+    silence = b"\x00\x00" * int(RATE * 0.45)
+    word = (np.ones(int(RATE * 0.3), dtype="<i2") * 3000).tobytes()
+    clip = trim_clip(silence + word + silence)
+    assert 0.3 < len(clip) / 2 / RATE < 0.4
+    samples = np.frombuffer(clip, dtype="<i2")
+    assert samples[0] == 0 and samples[-1] == 0  # faded, so no click
+    assert trim_clip(silence) == silence  # nothing to cut to

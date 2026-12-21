@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+Fillers that fit the moment:
+
+- The sound before a slow answer follows what the caller said: "जी।" / "ठीक है।" after a number, a name or an answer
+  to the agent's question, "ओह…" / "अरे…" after a problem ("order नहीं आया", "charged twice"), "हम्म" after a question,
+  and nothing before answering a bare "हाँ", a thank you or a goodbye. Marathi ("हो.", "अरे…") and English ("Okay.",
+  "Oh.") the same way. `on_filler` reports the kind.
+- Filler clips are cut to their sound. The voice padded "हम्म।" with up to 0.45 s of silence on each side, so a
+  filler often held the answer back by a second.
+- No filler once the first sentence has gone to the voice: it would only push the answer back.
+- After a "जी।" the reply doesn't also open with "अच्छा," or "जी,".
+- "हम्म" still plays at most every other turn; "जी" and "ओह" play whenever they fit.
+
 ## 0.1.2
 
 How calls with Indian callers feel. Listening words and turn-taking:

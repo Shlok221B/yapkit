@@ -161,6 +161,26 @@ def trailing_silence_s(pcm: bytes, rate: int = RATE, level: int = SILENCE_LEVEL)
     return quiet / rate
 
 
+def trim_clip(pcm: bytes, *, rate: int = RATE, lead_s: float = 0.02, tail_s: float = 0.06,
+              level: int = SILENCE_LEVEL) -> bytes:
+    """A short clip ("हम्म", "जी") cut to its sound, with `lead_s` before and `tail_s` after and a 5 ms fade at each
+    end. Voices pad these with up to half a second of silence on each side, which turns a quick "हम्म" before an
+    answer into a pause the caller waits through."""
+    samples = np.frombuffer(even_pcm(pcm), dtype="<i2")
+    loud = np.flatnonzero(np.abs(samples.astype(np.int32)) >= level)
+    if not len(loud):
+        return pcm
+    start = max(0, int(loud[0]) - int(rate * lead_s))
+    end = min(len(samples), int(loud[-1]) + 1 + int(rate * tail_s))
+    clip = samples[start:end].astype(np.float32)
+    fade = min(int(rate * 0.005), len(clip) // 2)
+    if fade:
+        ramp = np.linspace(0.0, 1.0, fade, dtype=np.float32)
+        clip[:fade] *= ramp
+        clip[-fade:] *= ramp[::-1]
+    return clip.astype("<i2").tobytes()
+
+
 async def trim_leading_silence(frames, *, rate: int = RATE, keep_s: float = 0.03, max_s: float = 0.5,
                                level: int = SILENCE_LEVEL):
     """The voice's frames with the silence before the first sound cut to `keep_s` (at most `max_s` is dropped).

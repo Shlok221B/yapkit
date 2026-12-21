@@ -13,8 +13,13 @@ from collections.abc import AsyncIterable, AsyncIterator
 FILLERS: dict[str, dict[str, list[str]]] = {
     "en": {"ack": ["Got it,", "Right,", "Okay,", "Sure,", "Ah, I see,", "Makes sense,"],
            "fillers": ["um", "uh", "you know", "I mean", "hmm", "well", "so"],
-           # Played before any answer, so only a hesitation: "one sec" promises a lookup that may not come.
-           "thinking": ["Hmm.", "Umm, okay.", "Right, so."],
+           # Played before any answer, so only a hesitation: "one sec" promises a lookup that may not come. Each is
+           # one short sound: a two-word filler takes a second, about as long as the answer it covers for.
+           "thinking": ["Hmm.", "Umm."],
+           # Before answering a detail or an answer to the agent's question ("my number is ...").
+           "noted": ["Okay.", "Got it."],
+           # Before answering a problem ("my order never came").
+           "sorry": ["Oh.", "Oh, okay."],
            # Said while the agent looks something up (an order, a slot), so the line isn't silent meanwhile.
            "wait": ["One moment, let me check.", "Just a second, I'm checking that."],
            # Soft sounds in the caller's pauses while they're still talking (SessionConfig.listening_sounds).
@@ -26,7 +31,9 @@ FILLERS: dict[str, dict[str, list[str]]] = {
            "fillers": ["अम्म", "मतलब", "देखिए"],
            # No "अच्छा" here: the reply that follows often opens with one, and "अच्छा… अच्छा" sounds broken. No
            # "एक second" either: the rules allow it only with a lookup, and that has its own wait lines.
-           "thinking": ["हम्म।", "हम्म, देखिए।", "अम्म।"],
+           "thinking": ["हम्म।", "हम्म्…", "अम्म…"],
+           "noted": ["जी।", "ठीक है।"],
+           "sorry": ["ओह…", "अरे…"],
            # "We" forms, so they suit a male or a female voice.
            "wait": ["एक second, check करते हैं।", "एक मिनट, देख के बताते हैं।"],
            "listen": ["हाँ।", "अच्छा।", "हम्म।", "जी।"]},
@@ -38,7 +45,8 @@ FILLERS: dict[str, dict[str, list[str]]] = {
            "thinking": ["హ్మ్, ఒక్క నిమిషం.", "సరే, చూస్తాను."]},
     "kn": {"ack": ["ಸರಿ,", "ಹೌದು,"], "fillers": ["ಅಂದ್ರೆ", "ನೋಡಿ"], "thinking": ["ಹ್ಮ್, ಒಂದು ನಿಮಿಷ."]},
     "ml": {"ack": ["ശരി,", "അതെ,"], "fillers": ["അതായത്", "നോക്കൂ"], "thinking": ["ഹ്മ്, ഒരു നിമിഷം."]},
-    "mr": {"ack": ["बरं,", "हो,", "ठीक आहे,"], "fillers": ["म्हणजे", "बघा", "तर"], "thinking": ["हम्म.", "हम्म, बघा."],
+    "mr": {"ack": ["बरं,", "हो,", "ठीक आहे,"], "fillers": ["म्हणजे", "बघा", "तर"], "thinking": ["हम्म.", "अम्म…"],
+           "noted": ["हो.", "बरं."], "sorry": ["अरे…", "ओह…"],
            "wait": ["एक मिनिट हं, बघूया.", "एक मिनिट, चेक करून सांगू."],
            "listen": ["हो.", "बरं.", "हम्म."]},
     "gu": {"ack": ["સારું,", "હા,"], "fillers": ["એટલે", "જુઓ"], "thinking": ["હમ્મ, એક મિનિટ."]},
@@ -259,6 +267,55 @@ def caller_is_done(text: str, agent_last: str = "") -> bool:
         asked_anything_else(agent_last) and set(words) <= _ACK_WORDS | _NO_THANKS_CORE
         and bool(set(words) & _NO_THANKS_CORE)
     )
+
+
+# A caller describing something gone wrong: the first sound back is "ओह…", not "हम्म".
+_PROBLEM_PHRASES = (
+    # Hindi and Hinglish
+    "नहीं आया", "नहीं आई", "नहीं आए", "नहीं मिला", "नहीं मिली", "नहीं मिले", "नहीं हुआ", "नहीं हुई", "नहीं हो रहा",
+    "नहीं हो रही", "नहीं चल रहा", "नहीं चल रही", "काम नहीं", "खराब", "ख़राब", "गलत", "ग़लत", "परेशान", "परेशानी",
+    "शिकायत", "दिक्कत", "समस्या", "टूटा", "टूटी", "टूट गया", "कट गया", "कट गए", "कट गई", "धोखा", "प्रॉब्लम",
+    "प्रोब्लम", "प्रॉब्लेम", "रिफंड", "डैमेज", "nahi aaya", "nahi aayi", "nahi mila", "nahi mili", "nahi hua",
+    "kharab", "galat", "pareshan", "dikkat", "kat gaya",
+    # Marathi
+    "आलं नाही", "आला नाही", "आली नाही", "मिळालं नाही", "मिळाला नाही", "मिळाली नाही", "झालं नाही", "चालत नाही",
+    "चुकीचं", "चुकीचा", "त्रास", "तक्रार", "अडचण",
+    # English
+    "not working", "doesn't work", "does not work", "didn't get", "did not get", "haven't received",
+    "have not received", "not received", "never received", "never came", "still waiting", "wrong", "broken",
+    "damaged", "problem", "issue", "complaint", "charged twice", "double charged", "refund", "scam", "fraud", "delayed",
+    "late", "देर", "लेट",
+)
+_THANKS_WORDS = {"thank", "thanks", "धन्यवाद", "शुक्रिया", "थैंक", "थैंक्स", "आभार", "थँक्यू", "थँक्स"}
+_QUESTION_WORDS = {
+    "what", "how", "when", "where", "why", "who", "which", "क्या", "कैसे", "कैसा", "कैसी", "कब", "कितना", "कितनी", "कितने", "क्यों", "कौन", "कहाँ", "कहां", "किधर",
+    "kya", "kaise", "kab", "kitna", "kitni", "kyun", "kyon", "kaun", "kahan", "काय", "कसं", "कसा", "कशी", "कधी", "किती",
+    "कोण", "कुठे", "कुठं", "कोणता", "कोणती",
+}
+# "Can you…", "is it…": English asks with the verb first; inside a sentence these words are statements.
+_ASKING_VERBS = {"can", "could", "will", "would", "should", "is", "are", "do", "does", "did", "have", "has"}
+_DIGITS = re.compile(r"\d{3,}")
+
+
+def reaction(text: str, agent_last: str = "") -> str:
+    """The sound a person makes before answering this turn, by what it says: "sorry" for a problem ("ओह…"), "noted"
+    for a detail given or an answer to the agent's question ("जी।"), "thinking" for a question or a longer thought
+    ("हम्म…"), and "" when the answer should simply come (a bare "हाँ", a thank you, a goodbye)."""
+    joined = _words(text)
+    words = joined.split()
+    if not words or caller_is_done(text, agent_last):
+        return ""
+    if _has_phrase(joined, _PROBLEM_PHRASES):
+        return "sorry"
+    if set(words) & _THANKS_WORDS or set(words) <= _ACK_WORDS | _NO_THANKS_CORE:
+        return ""  # "हाँ जी", "ok thank you": the reply is the answer, a sound first only delays it
+    question = ("?" in text or bool(set(words) & _QUESTION_WORDS) or words[0] in _ASKING_VERBS
+                or joined.endswith((" ना", " na", " का")))
+    if _DIGITS.search(text) or ("?" in (agent_last or "") and not question):
+        return "noted"
+    if question or len(words) >= 4:
+        return "thinking"
+    return ""
 
 
 def is_goodbye_ack(text: str) -> bool:
@@ -879,6 +936,15 @@ def closing_line(language: str, last_heard: str = "", *, chat: bool = False) -> 
 
 def fillers_for(language: str) -> dict[str, list[str]]:
     return FILLERS.get(language, FILLERS["en"])
+
+
+REACTIONS = ("thinking", "noted", "sorry")
+
+
+def reaction_phrases(language: str) -> dict[str, list[str]]:
+    """The sounds before an answer, by `reaction` kind. Languages with only a thinking list get only that."""
+    words = fillers_for(language)
+    return {kind: list(words[kind]) for kind in REACTIONS if words.get(kind)}
 
 
 def listening_phrases(language: str) -> list[str]:

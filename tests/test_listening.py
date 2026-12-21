@@ -177,3 +177,33 @@ def test_pronunciations_and_the_style_note():
     assert [m["role"] for m in messages] == ["system", "system", "user"]
     note = messages[1]["content"]
     assert "Hinglish" in note and "Indian English" in note and "Marathi" not in note
+
+
+def test_the_sound_before_an_answer_fits_what_was_said():
+    from yapkit.fillers import reaction
+    asked_number = "आपका mobile number बताइए?"
+    assert reaction("मेरा order अभी तक नहीं आया") == "sorry"
+    assert reaction("my payment got charged twice") == "sorry"
+    assert reaction("माझं पार्सल अजून आलं नाही") == "sorry"
+    assert reaction("98765 43210", asked_number) == "noted"
+    assert reaction("राहुल शर्मा", "आपका नाम क्या है?") == "noted"
+    assert reaction("मेरा order कब तक आएगा?") == "thinking"
+    assert reaction("can you change the delivery address") == "thinking"
+    assert reaction("delivery कितने दिन में होती है") == "thinking"
+    # A bare yes, a thank you, a goodbye: the answer just comes.
+    assert reaction("हाँ जी", "कल ठीक रहेगा?") == ""
+    assert reaction("ok thank you") == ""
+    assert reaction("बस इतना ही, bye") == ""
+    assert reaction("hello") == ""
+    # "is" inside a statement isn't a question
+    assert reaction("my name is Priya and I live in Pune") == "thinking"
+
+
+def test_the_reply_does_not_repeat_the_filler():
+    from yapkit.polish import after_filler
+    assert after_filler("अच्छा, आपका order कल आएगा।") == "आपका order कल आएगा।"
+    assert after_filler("जी, नोट कर लिया।") == "नोट कर लिया।"
+    assert after_filler("Oh, sorry about that.") == "Sorry about that."
+    assert after_filler("ठीक है।") == ""
+    assert after_filler("अच्छा लगा सुनकर।") == "अच्छा लगा सुनकर।"
+    assert after_filler("आपका order कल आएगा।") == "आपका order कल आएगा।"

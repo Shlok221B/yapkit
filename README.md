@@ -8,7 +8,7 @@ You bring speech-to-text, a voice and a model. yapkit runs the call around them:
 - **Barge-in.** When the caller talks over the agent, the agent's audio pauses at once. Real words stop the reply. Noise lets it carry on from where it paused.
 - **Backchannels.** "Haan", "ji", "hmm" or "ok" while the agent talks don't cut it off, unless the agent just asked something.
 - **Heard-text history.** After a cut-off, the model sees only the part of its reply that actually played, marked as cut off.
-- **Fewer silences.** The reply starts during the pause after the caller stops (preemptive generation). A "hmm" plays if the answer is slow, and a "one moment, let me check" plays while a tool runs.
+- **Fewer silences.** The reply starts during the pause after the caller stops (preemptive generation). If the answer is slow, a short sound that fits what the caller said plays first: "जी" after a detail, "ओह" after a problem, "हम्म" after a question, nothing after a bare "हाँ" or a thank you. A "one moment, let me check" plays while a tool runs.
 - **Call control.** Greet first, end the call, a "hello?" after a few silent seconds, an away check, a short grace period after goodbye, and a time limit.
 - **Talks like a person in India.** A short style note asks the model for everyday Hinglish, spoken Marathi or plain Indian English, in short sentences. Before the voice reads a line, written-only Hindi ("कृपया प्रतीक्षा करें") becomes spoken ("एक मिनट रुकिए"), markdown and emojis go, and a reply doesn't open with the same "अच्छा," as the last one.
 - **Numbers the Indian way.** "9876543210" is read "nine eight seven six five, four three two one zero", a PIN code three and three, an OTP digit by digit with "double" and "triple", "21/12" as "21 दिसंबर", "₹1,250" as "twelve fifty rupees".
@@ -167,8 +167,8 @@ Subclass `Agent` to add notes to every turn (`turn_notes`), refresh the prompt b
 | `barge_in` | `True` | Let the caller interrupt. |
 | `min_interruption_duration` | `0.4` | Seconds of caller speech before the agent pauses. |
 | `noise_filter` | `True` | Ignore a quieter voice in the caller's background. |
-| `thinking_fillers` | `True` | Play a short "hmm" when the answer is slow. |
-| `thinking_filler_ms` | `700` | How long to wait before that "hmm". |
+| `thinking_fillers` | `True` | Play a short sound when the answer is slow, chosen by what the caller said ("जी", "ओह", "हम्म"; "okay", "oh", "hmm"). The reply then doesn't open with the same acknowledgement. |
+| `thinking_filler_ms` | `700` | How long after the turn ends to wait for the answer before that sound plays. |
 | `ambience` | `"none"` | Room sound: `office`, `city` or `crowded`, from your own recordings (see below). |
 | `ambience_volume` | `0.2` | Room sound volume. |
 | `typing_sounds` | `False` | Keyboard sounds while the agent thinks. |
@@ -200,7 +200,7 @@ Pass `Events(on_x=fn, ...)`, or subclass `Events`. A handler can be a plain func
 | `on_backchannel(text)` | It was only a listening word. The reply carried on. |
 | `on_false_interruption()` | It was only noise. The reply carried on. |
 | `on_background_speech(text)` | Speech from someone near the caller was ignored. |
-| `on_filler(kind, language)` | A `"thinking"` filler or a `"wait"` line played. |
+| `on_filler(kind, language)` | A sound before a slow answer played (`"thinking"`, `"noted"` or `"sorry"`), or a `"wait"` line while a tool ran. |
 | `on_listening_sound(text, language)` | A soft "हाँ" played in the caller's pause (`listening_sounds`). |
 | `on_turn_metrics(turn)` | Timings of one reply: `e2e_ms`, `first_sound_ms`, `eou_ms`, `llm_ttft_ms`, `tts_ttfb_ms`, `stt_ms`, `eou_prob`. |
 | `on_transcript(entry)` | A line was added to the transcript. |
