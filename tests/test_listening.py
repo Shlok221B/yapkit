@@ -207,3 +207,78 @@ def test_the_reply_does_not_repeat_the_filler():
     assert after_filler("ठीक है।") == ""
     assert after_filler("अच्छा लगा सुनकर।") == "अच्छा लगा सुनकर।"
     assert after_filler("आपका order कल आएगा।") == "आपका order कल आएगा।"
+
+
+def test_roman_hindi_and_marathi_are_spoken_from_devanagari():
+    from yapkit.romanized import to_devanagari
+    assert to_devanagari("Haan bilkul, aapki awaaz clear aarahi hai.") == "हाँ बिल्कुल, आपकी आवाज़ clear आ रही है."
+    assert to_devanagari("Kya main aapki madad kar sakti hoon?") == "क्या मैं आपकी मदद कर सकती हूँ?"
+    assert to_devanagari("मैं check karti hoon.") == "मैं check करती हूँ."
+    assert to_devanagari("Payment ho gaya, receipt WhatsApp pe bhej di hai.") == (
+        "Payment हो गया, receipt WhatsApp पे भेज दी है.")
+    assert to_devanagari("Ho, mi udya call karto.") == "हो, मी उद्या call करतो."
+    assert to_devanagari("Tumcha order kal aala nahi?") == "तुमचा order काल आला नाही?"
+    assert to_devanagari("Haan, nahi hoga.", "mr") == "हाँ, नहीं होगा."  # Hindi words, even on a Marathi call
+    # Left alone: English, names, codes, the English "main" and "hi".
+    for line in ("Your order is on the way.", "Hello, can you hear me?", "Sure, I will send it.", "Okay ji."):
+        assert to_devanagari(line) == line
+    assert to_devanagari("Aapka OTP 1234 hai.") == "आपका OTP 1234 है."
+    assert to_devanagari("Main road pe aa jaiye.") == "Main road पे आ जाइए."
+    assert to_devanagari("Hi Rahul ji, aapka order kal tak aa jayega.") == "Hi Rahul जी, आपका order कल तक आ जाएगा."
+    assert to_devanagari("Kal Kiran ji aayengi.") == "कल Kiran जी aayengi."  # unknown words stay as written
+
+
+def test_more_written_hindi_and_marathi_becomes_spoken():
+    from yapkit.polish import spoken_words
+    assert spoken_words("हम आपको SMS से सूचित करेंगे।") == "हम आपको SMS से बता देंगे।"
+    assert spoken_words("कृपया हमें सूचित करें।") == "हमें बताएँ।"
+    assert spoken_words("हम free delivery प्रदान करते हैं।") == "हम free delivery देते हैं।"
+    assert spoken_words("हम आपसे अनुरोध करते हैं कि आप OTP बताइए।") == "आप OTP बताइए।"
+    assert spoken_words("असुविधा के लिए खेद है।") == "तकलीफ़ के लिए sorry।"
+    assert spoken_words("आपकी booking की पुष्टि हो गई है।") == "आपकी booking confirm हो गई है।"
+    assert spoken_words("आपका payment प्राप्त हो गया है।") == "आपका payment मिल गया है।"
+    assert spoken_words("यदि आपको और जानकारी चाहिए तो बताइए।") == "अगर आपको और जानकारी चाहिए तो बताइए।"
+    assert spoken_words("मैं सुनिश्चित करूँगी कि आज delivery हो।") == "मैं पक्का करूँगी कि आज delivery हो।"
+    # Marathi gets Marathi: no Hindi word inside a Marathi sentence.
+    assert spoken_words("हे आवश्यक आहे.") == "हे गरजेचं आहे."
+    assert spoken_words("आम्ही तुम्हाला SMS ने सूचित करू.") == "आम्ही तुम्हाला SMS ने कळवू."
+    assert spoken_words("माझा प्रश्न आहे.") == "माझा प्रश्न आहे."
+    assert spoken_words("अधिक माहिती साठी कॉल करा.") == "जास्त माहिती साठी कॉल करा."
+
+
+def test_every_amount_is_said_one_way():
+    from yapkit.speech import _speakable
+    assert _speakable("कुल ₹1,250 होंगे।") == "कुल twelve fifty rupees होंगे।"
+    assert _speakable("बारह सौ पचास रुपये लगेंगे।") == "twelve fifty rupees लगेंगे।"
+    assert _speakable("बाराशे पन्नास रुपये होतील.") == "twelve fifty rupees होतील."
+    assert _speakable("आपको साढ़े तीन सौ रुपये देने होंगे।") == "आपको three fifty rupees देने होंगे।"
+    assert _speakable("दीड हजार रुपये लागतील.") == "fifteen hundred rupees लागतील."
+    assert _speakable("₹2.5 लाख का loan") == "two lakh fifty thousand rupees का loan"
+    assert _speakable("1.5 lakh rupees") == "one lakh fifty thousand rupees"
+    assert _speakable("₹1.5 करोड़") == "one crore fifty lakh rupees"
+    assert _speakable("2 लाख लोग") == "2 लाख लोग"  # not money
+    assert _speakable("यह रुपये का मामला है") == "यह रुपये का मामला है"
+
+
+def test_indian_names_and_places_are_spoken_right_by_default():
+    from yapkit.tts_names import names_for_tts
+    assert names_for_tts("Harsh Desai, Hyderabad") == "हर्ष देसाई, हैदराबाद"
+    assert names_for_tts("Delivery Andheri West mein") == "Delivery अंधेरी वेस्ट mein"
+    assert names_for_tts("That sounds harsh.") == "That sounds harsh."
+    assert names_for_tts("Pune") == "पुणे"  # the local entries still win
+
+
+def test_a_roman_please_goes_like_a_written_one():
+    from yapkit.romanized import to_devanagari
+    from yapkit.speech import _speakable
+    assert _speakable(to_devanagari("Kripya payment kar dijiye.")) == "Payment कर दीजिए."
+    assert _speakable("मैं आपका विवरण check करती हूँ।") == "मैं आपकी details check करती हूँ।"
+
+
+def test_a_short_devanagari_line_is_never_voiced_as_english():
+    from yapkit.speech import open_tts
+    tts = open_tts({"tts": {"provider": "sarvam", "model": "bulbul:v3", "voice": "ritu", "language": "hi-IN",
+                            "api_key": "test"}})
+    tts.prefer("en")  # the caller just spoke English
+    assert [tts.language_for(p) for p in ("हम्म।", "ओह…", "अच्छा।")] == ["hi-IN"] * 3
+    assert tts.language_for("Okay, sure.") == "en-IN"

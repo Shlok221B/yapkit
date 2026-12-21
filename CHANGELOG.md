@@ -13,6 +13,33 @@ Fillers that fit the moment:
 - No filler once the first sentence has gone to the voice: it would only push the answer back.
 - After a "जी।" the reply doesn't also open with "अच्छा," or "जी,".
 - "हम्म" still plays at most every other turn; "जी" and "ओह" play whenever they fit.
+- A Hindi or Marathi call no longer turns English on a stock phrase ("Thank you so much", "okay sorry", "one minute
+  please"): that switched the fillers to "Hmm", "Okay" and "Got it". A full English sentence still switches. Roman
+  Hindi from recognition ("Kal delivery ho jayegi na?") now counts as Hindi.
+- A short Devanagari line ("हम्म।", "ओह…", "अच्छा।") is never voiced with English pronunciation, even after the
+  caller spoke English (Sarvam and Cartesia).
+
+Hindi and Marathi the way people say them:
+
+- Roman Hindi or Marathi from the model is read from Devanagari, with its English words kept in English letters:
+  "Haan bilkul, aapki awaaz clear aa rahi hai" → "हाँ बिल्कुल, आपकी आवाज़ clear आ रही है", "Tumcha order udya yeil"
+  → "तुमचा order उद्या येईल". Only a clearly roman Hindi or Marathi sentence changes, and only words on the list
+  (about 500): an unknown Latin word stays as written instead of being guessed. The transcript keeps the original.
+  The style note now also asks for Devanagari, with an example.
+- More written words become spoken, by the sentence's language: सूचित करेंगे → बता देंगे, प्रदान करते हैं → देते हैं,
+  "हम आपसे अनुरोध करते हैं कि" is dropped, पुष्टि → confirm, सुनिश्चित → पक्का, प्राप्त हो गया → मिल गया, असुविधा के
+  लिए खेद है → तकलीफ़ के लिए sorry, यदि → अगर, आवश्यक → ज़रूरी, and about 30 more. Marathi gets Marathi: आवश्यक आहे →
+  गरजेचं आहे, सूचित करू → कळवू, and Hindi-only swaps never touch a Marathi sentence.
+- One house style for amounts: "₹1,250", "1250 रुपये", "बारह सौ पचास रुपये", "बाराशे पन्नास रुपये" and "साढ़े बारह सौ"
+  forms are all said in Indian English ("twelve fifty rupees"). "₹2.5 लाख" was read "two rupees and fifty paise
+  लाख"; it is now "two lakh fifty thousand rupees". Crore is said as crore.
+- The per-turn language note no longer says "Reply in everyday Hinglish": models took that as Hindi in English
+  letters. It now asks for Devanagari with English words in English letters. The caller's line, when recognition
+  wrote it in English letters ("Boliye kya?"), and the agent's own sentences go into the history in Devanagari, so the
+  model stops copying the roman script from earlier turns.
+- About 300 Indian cities, neighbourhoods, states, first names and surnames are spelled for the voice by default
+  ("हैदराबाद", "अंधेरी वेस्ट", "चटर्जी"). Words that are also English ("harsh", "kale") count as names only when
+  capitalised.
 
 ## 0.1.2
 

@@ -318,6 +318,19 @@ def reaction(text: str, agent_last: str = "") -> str:
     return ""
 
 
+# English that Hindi and Marathi speakers use inside their own language: polite words, yes and no, fillers.
+_STOCK_ENGLISH = _ACK_WORDS | _NO_THANKS_CORE | {
+    "please", "sorry", "so", "much", "very", "really", "actually", "wait", "one", "minute", "second", "hello", "hi",
+    "excuse", "me", "no", "problem", "welcome", "got", "it", "understood", "correct", "exactly", "same", "ok", "na",
+}
+
+
+def is_stock_english(text: str) -> bool:
+    """Only English set phrases ("Thank you so much", "okay sorry", "one minute please"): not a switch to English."""
+    words = _words(text).split()
+    return bool(words) and set(words) <= _STOCK_ENGLISH
+
+
 def is_goodbye_ack(text: str) -> bool:
     """A reply to the agent's goodbye that only says bye back ("ok bye", "थैंक यू मैम", "हाँ जी"): hang up on it."""
     words = _words(text).split()
@@ -473,8 +486,12 @@ def _amount_words(n: int) -> str:
         if rest == 0:
             return f"{_under_hundred(thousands)} thousand"
         return f"{_under_hundred(thousands)} thousand {_amount_words(rest)}"
-    lakhs, rest = divmod(n, 100000)
-    head = f"{_amount_words(lakhs)} lakh"
+    if n < 10_000_000:
+        lakhs, rest = divmod(n, 100000)
+        head = f"{_amount_words(lakhs)} lakh"
+        return head if rest == 0 else f"{head} {_amount_words(rest)}"
+    crores, rest = divmod(n, 10_000_000)
+    head = f"{_amount_words(crores)} crore"
     return head if rest == 0 else f"{head} {_amount_words(rest)}"
 
 
@@ -493,6 +510,111 @@ _RUPEE_SUFFIX_RE = re.compile(
     r"rupees|rupee|rupaye|rupay|rs\b\.?|inr\b)",
     re.IGNORECASE,
 )
+
+
+_RUPEE_WORDS = (r"(?:रुपये|रुपए|रुपया|रुपयों|रुपयांचे|रुपयांचा|रुपयांची|रुपयांना|रुपयांत|रुपयां|rupees|rupee|rupaye|"
+                r"rupay|rs\b\.?|inr\b)")
+_SCALES = {"लाख": 100_000, "lakh": 100_000, "lakhs": 100_000, "lac": 100_000, "lacs": 100_000, "हज़ार": 1000,
+           "हजार": 1000, "hazaar": 1000, "hazar": 1000, "thousand": 1000, "k": 1000, "करोड़": 10_000_000,
+           "करोड": 10_000_000, "crore": 10_000_000, "crores": 10_000_000, "cr": 10_000_000, "कोटी": 10_000_000}
+# "₹2.5 लाख", "1.5 lakh rupees", "50 हज़ार रुपये": a scaled amount, said in full ("two lakh fifty thousand rupees")
+# like any other. Without ₹ or a rupee word it stays ("2 लाख लोग").
+_SCALED_RE = re.compile(
+    r"(?:(₹|\bRs\.?|\bINR)\s*)?(?<![\d.,])(\d+(?:\.\d+)?)\s*("
+    + "|".join(sorted(map(re.escape, _SCALES), key=len, reverse=True))
+    + r")(?![A-Za-z\u0900-\u097F])(\s*" + _RUPEE_WORDS + r")?",
+    re.IGNORECASE,
+)
+
+
+def _scaled(match: re.Match) -> str:
+    if not match.group(1) and not match.group(4):
+        return match.group(0)
+    amount = round(float(match.group(2)) * _SCALES[match.group(3).lower()])
+    return f"{_amount_words(amount)} rupees"
+
+
+# Amounts the model wrote in Hindi or Marathi words ("बारह सौ पचास रुपये", "दीड हजार रुपये"), said the same way as
+# "₹1,250": one house style for every amount, whatever way it was written.
+_HI_NUMBERS = """एक दो तीन चार पाँच छह सात आठ नौ दस ग्यारह बारह तेरह चौदह पंद्रह सोलह सत्रह अठारह उन्नीस बीस इक्कीस
+बाईस तेईस चौबीस पच्चीस छब्बीस सत्ताईस अट्ठाईस उनतीस तीस इकतीस बत्तीस तैंतीस चौंतीस पैंतीस छत्तीस सैंतीस अड़तीस
+उनतालीस चालीस इकतालीस बयालीस तैंतालीस चवालीस पैंतालीस छियालीस सैंतालीस अड़तालीस उनचास पचास इक्यावन बावन तिरपन
+चौवन पचपन छप्पन सत्तावन अट्ठावन उनसठ साठ इकसठ बासठ तिरसठ चौंसठ पैंसठ छियासठ सड़सठ अड़सठ उनहत्तर सत्तर इकहत्तर
+बहत्तर तिहत्तर चौहत्तर पचहत्तर छिहत्तर सतहत्तर अठहत्तर उन्यासी अस्सी इक्यासी बयासी तिरासी चौरासी पचासी छियासी
+सत्तासी अट्ठासी नवासी नब्बे इक्यानवे बानवे तिरानवे चौरानवे पंचानवे छियानवे सत्तानवे अट्ठानवे निन्यानवे""".split()
+_MR_NUMBERS = """एक दोन तीन चार पाच सहा सात आठ नऊ दहा अकरा बारा तेरा चौदा पंधरा सोळा सतरा अठरा एकोणीस वीस एकवीस
+बावीस तेवीस चोवीस पंचवीस सव्वीस सत्तावीस अठ्ठावीस एकोणतीस तीस एकतीस बत्तीस तेहतीस चौतीस पस्तीस छत्तीस सदतीस
+अडतीस एकोणचाळीस चाळीस एक्केचाळीस बेचाळीस त्रेचाळीस चव्वेचाळीस पंचेचाळीस सेहेचाळीस सत्तेचाळीस अठ्ठेचाळीस
+एकोणपन्नास पन्नास एक्कावन्न बावन्न त्रेपन्न चोपन्न पंचावन्न छप्पन्न सत्तावन्न अठ्ठावन्न एकोणसाठ साठ एकसष्ठ बासष्ठ
+त्रेसष्ठ चौसष्ठ पासष्ठ सहासष्ठ सदुसष्ठ अडुसष्ठ एकोणसत्तर सत्तर एकाहत्तर बाहत्तर त्र्याहत्तर चौऱ्याहत्तर पंच्याहत्तर
+शहात्तर सत्याहत्तर अठ्ठ्याहत्तर एकोणऐंशी ऐंशी एक्याऐंशी ब्याऐंशी त्र्याऐंशी चौऱ्याऐंशी पंच्याऐंशी शहाऐंशी सत्त्याऐंशी
+अठ्ठ्याऐंशी एकोणनव्वद नव्वद एक्याण्णव ब्याण्णव त्र्याण्णव चौऱ्याण्णव पंच्याण्णव शहाण्णव सत्त्याण्णव अठ्ठ्याण्णव
+नव्व्याण्णव""".split()
+_NUMBER_WORDS: dict[str, float] = {
+    **{w: i + 1 for i, w in enumerate(_MR_NUMBERS)}, **{w: i + 1 for i, w in enumerate(_HI_NUMBERS)},
+    "पांच": 5, "छः": 6, "छे": 6, "पन्द्रह": 15, "अट्ठारह": 18, "अठ्ठाईस": 28, "इकत्तीस": 31, "चौवालीस": 44,
+    "तिरेपन": 53, "चौव्वन": 54, "सरसठ": 67, "उनासी": 79, "पचानवे": 95,
+    "डेढ़": 1.5, "ढाई": 2.5, "दीड": 1.5, "अडीच": 2.5,
+}
+_HUNDRED = {"सौ", "शंभर", "शे"}
+_BIG = {"हज़ार": 1000, "हजार": 1000, "लाख": 100_000, "करोड़": 10_000_000, "करोड": 10_000_000, "कोटी": 10_000_000}
+_PLUS = {"साढ़े": 0.5, "साडे": 0.5, "सवा": 0.25, "सव्वा": 0.25, "पौने": -0.25, "पावणे": -0.25}
+
+
+def _number_token(word: str) -> bool:
+    if word in _NUMBER_WORDS or word in _HUNDRED or word in _BIG or word in _PLUS:
+        return True
+    return word.endswith("शे") and word[:-2] in _NUMBER_WORDS  # Marathi "बाराशे" is twelve hundred
+
+
+_WORD_AMOUNT_RE = re.compile(
+    r"(?<![\u0900-\u097F\w])((?:[\u0900-\u097F]+\s+)*?[\u0900-\u097F]+)\s+" + _RUPEE_WORDS
+    + r"(?![\u0900-\u097F\w])",
+    re.IGNORECASE,
+)
+
+
+def _word_amount(words: list[str]) -> int | None:
+    """"बारह सौ पचास" → 1250, "साढ़े तीन सौ" → 350, "दीड हजार" → 1500; None if a word isn't a number."""
+    total, current, plus = 0.0, 0.0, 0.0
+    for word in words:
+        if word in _PLUS:
+            plus = _PLUS[word]
+        elif word in _HUNDRED:
+            current = ((current or 1) + plus) * 100
+            plus = 0.0
+        elif word in _BIG:
+            total += ((current or 1) + plus) * _BIG[word]
+            current, plus = 0.0, 0.0
+        elif word in _NUMBER_WORDS:
+            current += _NUMBER_WORDS[word] + plus
+            plus = 0.0
+        elif word.endswith("शे") and word[:-2] in _NUMBER_WORDS:
+            current += _NUMBER_WORDS[word[:-2]] * 100
+        else:
+            return None
+    total += current + plus
+    return round(total) if total > 0 else None
+
+
+def spell_word_amounts(text: str) -> str:
+    """Rupee amounts written in Hindi or Marathi number words, said as "twelve fifty rupees" like a ₹ amount."""
+    if "रुप" not in text and "rup" not in text.lower():
+        return text
+
+    def one(match: re.Match) -> str:
+        words = match.group(1).split()
+        # The amount is the run of number words just before the rupee word ("आपको बारह सौ पचास रुपये").
+        start = len(words)
+        while start > 0 and _number_token(words[start - 1]):
+            start -= 1
+        amount = _word_amount(words[start:]) if start < len(words) else None
+        if amount is None:
+            return match.group(0)
+        head = " ".join(words[:start])
+        return f"{head} {_amount_words(amount)} rupees".strip()
+
+    return _WORD_AMOUNT_RE.sub(one, text)
 
 
 def _rupees_words(whole: str, fraction: str) -> str:
@@ -739,7 +861,9 @@ def spell_spoken_numbers(text: str) -> str:
     def suffixed(match: re.Match) -> str:
         return _rupees_words(match.group(1), (match.group(2) or "")[1:])
 
+    text = _SCALED_RE.sub(_scaled, text)
     text = _RUPEE_SUFFIX_RE.sub(suffixed, _RUPEE_RE.sub(rupee, text))
+    text = spell_word_amounts(text)
     return spell_times(spell_codes(spell_dates(text)))
 
 
@@ -901,7 +1025,9 @@ def is_bare_ack(text: str) -> bool:
 
 
 LANGUAGE_LOCK_NOTE = {
-    "hi": "They asked you to speak Hindi: reply only in everyday Hindi/Hinglish until they ask for another language.",
+    "hi": "They asked you to speak Hindi: reply only in everyday spoken Hindi until they ask for another language. "
+          "Hindi words in Devanagari, English words in English letters (\"हाँ, आपका order confirm है\"), never "
+          "Hindi in English letters.",
     "mr": "They asked you to speak Marathi: reply only in simple spoken Marathi, in Devanagari, until they ask for "
           "another language, even if they mix in Hindi or English words.",
     "en": "They asked you to speak English: reply only in plain Indian English, all in English letters, until they "
@@ -910,8 +1036,12 @@ LANGUAGE_LOCK_NOTE = {
 
 
 LANGUAGE_NOTE = {
-    "hi": "The caller is speaking Hindi. Reply in everyday Hinglish.",
-    "mr": "The caller is speaking Marathi. Reply in simple spoken Marathi, in Devanagari (\"हो, ठीक आहे.\").",
+    # Not "Hinglish": models read it as Hindi in English letters ("Haan, aapka order..."), which the voice reads badly.
+    "hi": "The caller is speaking Hindi. Reply in everyday spoken Hindi: Hindi words in Devanagari, English words in "
+          "English letters (\"हाँ, आपका order confirm है\"), never Hindi in English letters, even if the caller's "
+          "words came out that way.",
+    "mr": "The caller is speaking Marathi. Reply in simple spoken Marathi, in Devanagari (\"हो, ठीक आहे.\"), never "
+          "Marathi in English letters.",
     "en": "The caller is speaking English. Reply in plain Indian English, all in English letters, names and places too.",
 }
 

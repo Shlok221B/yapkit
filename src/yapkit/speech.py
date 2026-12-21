@@ -1238,8 +1238,9 @@ class SarvamTTS(TTS):
         if self._language not in _SARVAM_SWITCHABLE:
             return self._language
         detected = detect_language(text)
-        if detected == "en" and _DEVANAGARI_CHAR.search(text):
-            # "Same address, Paud Road वरून?" is Marathi with English words, not English.
+        if detected in (None, "en") and _DEVANAGARI_CHAR.search(text):
+            # "Same address, Paud Road वरून?" is Marathi with English words, not English. And a short "हम्म।" or
+            # "अच्छा।" is too short to tell, but read with English pronunciation it sounds foreign: never en-IN.
             fallback = self._preferred if self._preferred != "en-IN" else self._language
             return fallback if fallback != "en-IN" else "hi-IN"
         if detected:
@@ -1534,7 +1535,7 @@ class CartesiaTTS(TTS):
         if self._language not in _CARTESIA_SWITCHABLE:
             return self._language
         detected = detect_language(text)
-        if detected == "en" and _DEVANAGARI_CHAR.search(text):
+        if detected in (None, "en") and _DEVANAGARI_CHAR.search(text):
             fallback = self._preferred if self._preferred != "en" else self._language
             return fallback if fallback != "en" else "hi"
         return detected or self._preferred or self._language

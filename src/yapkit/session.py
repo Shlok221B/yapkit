@@ -31,12 +31,13 @@ from .fillers import (
     CUT_OFF_MARK, GOODBYE_PROMPT, HELLO_LINE, HOLD_INSTRUCTION, LANGUAGE_LOCK_NOTE, LANGUAGE_NOTE, REPLY_FAILED_LINE,
     SILENT_GOODBYE_LINE, closing_line, detect_language, drop_reflex_thanks, drop_repeat_ji, fillers_for,
     is_agent_farewell, is_bare_ack, is_goodbye_ack, is_hold_request, is_lead_in, language_request, listening_phrases,
-    reaction, reaction_phrases, wait_phrases,
+    is_stock_english, reaction, reaction_phrases, wait_phrases,
 )
 from .listening import asks, endpoint_delay, is_backchannel, same_words, turn_hint, word_count
 from .mixer import OutputMixer
 from .pcm import RATE, trailing_silence_s, trim_clip, trim_leading_silence
 from .polish import Pronunciations, add_style_note, after_filler, vary_openers
+from .romanized import to_devanagari
 from .speech import END_CALL_TOOL, SpeechError, sentences
 from .turn_detector import DONE_THRESHOLD, SmartTurn
 from .vad import CallerFilter, SileroVAD
@@ -366,6 +367,11 @@ class VoiceSession:
             return
         self.mixer.push(pcm)
 
+    def voice_text(self, text: str) -> str:
+        """What the voice reads for a line: roman Hindi or Marathi in Devanagari ("Haan bilkul" → "हाँ बिल्कुल"),
+        then the pronunciations (the transcript keeps the original words, "Skitre" and not "स्किट्रे")."""
+        return self.pronounce(to_devanagari(text, self.language))
+
     def pick(self, kind: str, clips: list):
         """A random clip, never the one this kind played last time."""
         if len(clips) == 1:
@@ -459,7 +465,7 @@ class VoiceSession:
                         break
                     await self.play(frame)
                 return
-            async for frame in self.tts.synthesize(self.pronounce(text)):
+            async for frame in self.tts.synthesize(self.voice_text(text)):
                 if self.cancel.is_set():
                     break
                 heard += frame
@@ -529,8 +535,14 @@ class VoiceSession:
         asked = language_request(text) if multilingual else None
         if asked:
             self.locked_lang = asked
-        heard = self.locked_lang or (detect_language(text, min_words=2) if multilingual else None)
+        # "Kal delivery ho jayegi na?" is Hindi; detection reads it better in Devanagari.
+        heard = self.locked_lang or (
+            detect_language(to_devanagari(text, self.language), min_words=2) if multilingual else None)
         if not heard or heard == self.caller_lang:
+            return
+        if heard == "en" and not self.locked_lang and self.language in ("hi", "mr") and is_stock_english(text):
+            # "Thank you so much", "okay sorry": Hindi and Marathi callers say these all the time. Switching the call
+            # to English for one of them turned the "हम्म" and "जी" into "Hmm" and "Okay".
             return
         self.caller_lang = heard
         code = _STT_CODES[heard]
@@ -562,6 +574,9 @@ class VoiceSession:
         await self._progress()
 
     async def log_caller(self, text: str) -> None:
+        # Recognition sometimes writes Hindi in English letters ("Boliye kya?"); the model answers in the script it
+        # sees, so the history gets the Devanagari.
+        text = to_devanagari(text, self.language)
         self.messages.append({"role": "user", "content": text})
         await self._transcript({"role": "user", "text": text, "at": self.now(), "interrupted": False})
         await self.transport.send_json({
@@ -740,6 +755,9 @@ class VoiceSession:
                 return False
             if filler_said and not voicing:
                 sentence = after_filler(sentence)  # "जी।" played: don't open with "अच्छा," as well
+            # Roman Hindi in Devanagari for the transcript and the history too: a model that sees its own replies in
+            # English letters keeps writing them that way.
+            sentence = to_devanagari(sentence, self.language)
             voicing = True
             if not sentence:
                 return True
@@ -748,7 +766,7 @@ class VoiceSession:
                 "type": "transcript", "id": f"a{len(self.state.transcript)+1}",
                 "role": "assistant", "text": spoken, "final": False,
             })
-            text = self.pronounce(sentence)
+            text = self.voice_text(sentence)
             if voice_reply is not None:
                 voice = self.tts.synthesize(text, reply=voice_reply)
             else:

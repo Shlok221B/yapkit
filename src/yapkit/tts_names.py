@@ -150,6 +150,10 @@ _LOAN = {
     "legend": "लेजेंड",
     "pebbles": "पेबल्स",
     "property": "प्रॉपर्टी",
+    "west": "वेस्ट",
+    "east": "ईस्ट",
+    "north": "नॉर्थ",
+    "south": "साउथ",
 }
 
 # Person and place names whose English spelling is not phonetic (Pune is पुणे, not पुने).
@@ -441,6 +445,77 @@ _NAMES = {
     "shri": "श्री",
 }
 
+# Names and places across India whose English spelling the speller gets wrong ("Hyderabad" is not "ह्यदेरबद"). On by
+# default for every call; SessionConfig.pronunciations adds a business's own words on top.
+_COMMON_NAMES = {
+    # Cities and towns
+    "bengaluru": "बेंगलुरु", "bangalore": "बैंगलोर", "chennai": "चेन्नई", "hyderabad": "हैदराबाद",
+    "kolkata": "कोलकाता", "ahmedabad": "अहमदाबाद", "jaipur": "जयपुर", "lucknow": "लखनऊ", "kanpur": "कानपुर",
+    "indore": "इंदौर", "bhopal": "भोपाल", "surat": "सूरत", "vadodara": "वडोदरा", "thane": "ठाणे", "noida": "नोएडा",
+    "gurgaon": "गुड़गाँव", "gurugram": "गुरुग्राम", "ghaziabad": "ग़ाज़ियाबाद", "faridabad": "फ़रीदाबाद",
+    "patna": "पटना", "ranchi": "राँची", "bhubaneswar": "भुवनेश्वर", "kochi": "कोच्चि", "cochin": "कोचीन",
+    "thiruvananthapuram": "तिरुवनंतपुरम", "coimbatore": "कोयंबटूर", "madurai": "मदुरै", "mysuru": "मैसूरु",
+    "mysore": "मैसूर", "mangaluru": "मंगलुरु", "mangalore": "मैंगलोर", "goa": "गोवा", "panaji": "पणजी",
+    "aurangabad": "औरंगाबाद", "solapur": "सोलापूर", "amravati": "अमरावती", "chandigarh": "चंडीगढ़",
+    "ludhiana": "लुधियाना", "amritsar": "अमृतसर", "dehradun": "देहरादून", "varanasi": "वाराणसी",
+    "prayagraj": "प्रयागराज", "allahabad": "इलाहाबाद", "agra": "आगरा", "meerut": "मेरठ", "raipur": "रायपुर",
+    "guwahati": "गुवाहाटी", "visakhapatnam": "विशाखापट्टनम", "vizag": "वाइज़ैग", "vijayawada": "विजयवाड़ा",
+    "navi mumbai": "नवी मुंबई", "kalyan": "कल्याण", "dombivli": "डोंबिवली", "vasai": "वसई", "virar": "विरार",
+    "panvel": "पनवेल", "mira road": "मीरा रोड", "bhiwandi": "भिवंडी", "sangli": "सांगली", "satara": "सातारा",
+    "ahmednagar": "अहमदनगर", "jalgaon": "जळगाव", "latur": "लातूर", "nanded": "नांदेड", "akola": "अकोला",
+    "ratnagiri": "रत्नागिरी", "lonavala": "लोणावळा", "pimpri": "पिंपरी", "chinchwad": "चिंचवड",
+    # Neighbourhoods
+    "andheri": "अंधेरी", "bandra": "बांद्रा", "borivali": "बोरीवली", "dadar": "दादर", "powai": "पवई",
+    "kurla": "कुर्ला", "malad": "मालाड", "goregaon": "गोरेगाँव", "vashi": "वाशी", "chembur": "चेंबूर",
+    "ghatkopar": "घाटकोपर", "dwarka": "द्वारका", "rohini": "रोहिणी", "saket": "साकेत", "lajpat nagar": "लाजपत नगर",
+    "karol bagh": "करोल बाग", "connaught place": "कनॉट प्लेस", "koramangala": "कोरमंगला",
+    "indiranagar": "इंदिरानगर", "whitefield": "व्हाइटफ़ील्ड", "jayanagar": "जयनगर", "marathahalli": "मराठाहल्ली",
+    "electronic city": "इलेक्ट्रॉनिक सिटी",
+    # States
+    "karnataka": "कर्नाटक", "kerala": "केरल", "gujarat": "गुजरात", "rajasthan": "राजस्थान", "bihar": "बिहार",
+    "odisha": "ओडिशा", "telangana": "तेलंगाना", "punjab": "पंजाब", "haryana": "हरियाणा", "assam": "असम",
+    "jharkhand": "झारखंड", "chhattisgarh": "छत्तीसगढ़", "uttarakhand": "उत्तराखंड", "tamil nadu": "तमिलनाडु",
+    "west bengal": "वेस्ट बंगाल", "uttar pradesh": "उत्तर प्रदेश", "madhya pradesh": "मध्य प्रदेश",
+    "andhra pradesh": "आंध्र प्रदेश", "himachal pradesh": "हिमाचल प्रदेश",
+    # First names
+    "srinivas": "श्रीनिवास", "venkatesh": "वेंकटेश", "mohammed": "मोहम्मद", "mohammad": "मोहम्मद",
+    "muhammad": "मुहम्मद", "fatima": "फ़ातिमा", "vivaan": "विवान", "ishaan": "ईशान", "ishan": "ईशान",
+    "kiran": "किरण", "ravi": "रवि", "dinesh": "दिनेश", "nitin": "नितिन", "meena": "मीना", "seema": "सीमा",
+    "divya": "दिव्या", "siddharth": "सिद्धार्थ", "saurabh": "सौरभ", "abhishek": "अभिषेक", "akshay": "अक्षय",
+    "aarti": "आरती", "bharti": "भारती", "jyoti": "ज्योति", "preeti": "प्रीति", "shruti": "श्रुति", "komal": "कोमल",
+    "kunal": "कुणाल", "vishal": "विशाल", "rakesh": "राकेश", "mukesh": "मुकेश", "naresh": "नरेश",
+    "sandeep": "संदीप", "manish": "मनीष", "ashish": "आशीष", "girish": "गिरीश", "satish": "सतीश",
+    "harish": "हरीश", "jagdish": "जगदीश", "lalit": "ललित", "sunil": "सुनील", "anil": "अनिल", "kapil": "कपिल",
+    "tushar": "तुषार", "omkar": "ओंकार", "prasad": "प्रसाद", "mangesh": "मंगेश", "santosh": "संतोष",
+    "kishore": "किशोर", "vinod": "विनोद", "pramod": "प्रमोद", "ashok": "अशोक", "alok": "आलोक",
+    "shivani": "शिवानी", "bhavna": "भावना", "rashmi": "रश्मि", "archana": "अर्चना", "vandana": "वंदना",
+    "madhuri": "माधुरी", "sonali": "सोनाली", "rupali": "रूपाली", "vaishali": "वैशाली", "ashwini": "अश्विनी",
+    "manasi": "मानसी", "aishwarya": "ऐश्वर्या", "tejas": "तेजस", "chetan": "चेतन", "hemant": "हेमंत",
+    "yogesh": "योगेश", "umesh": "उमेश", "rupesh": "रूपेश", "hitesh": "हितेश", "ritesh": "रितेश",
+    "jitendra": "जितेंद्र", "narendra": "नरेंद्र", "mahendra": "महेंद्र", "surendra": "सुरेंद्र",
+    "devendra": "देवेंद्र", "rajendra": "राजेंद्र", "lokesh": "लोकेश", "kamlesh": "कमलेश", "shailesh": "शैलेश",
+    "nilesh": "नीलेश", "swapnil": "स्वप्निल", "sagar": "सागर", "pranav": "प्रणव", "rohan": "रोहन",
+    "kartik": "कार्तिक", "aniket": "अनिकेत", "sameer": "समीर", "imran": "इमरान", "salman": "सलमान",
+    "irfan": "इरफ़ान", "ayesha": "आयशा", "zoya": "ज़ोया", "harsh": "हर्ष",
+    # Surnames
+    "chatterjee": "चटर्जी", "banerjee": "बनर्जी", "mukherjee": "मुखर्जी", "kaur": "कौर", "chaudhary": "चौधरी",
+    "choudhary": "चौधरी", "desai": "देसाई", "naidu": "नायडू", "iyengar": "अयंगर", "bose": "बोस", "das": "दास",
+    "ghosh": "घोष", "sen": "सेन", "ansari": "अंसारी", "qureshi": "क़ुरैशी", "siddiqui": "सिद्दीक़ी",
+    "pathan": "पठान", "thakur": "ठाकुर", "rathod": "राठोड़", "chauhan": "चौहान", "rajput": "राजपूत",
+    "bhatt": "भट्ट", "trivedi": "त्रिवेदी", "chaturvedi": "चतुर्वेदी", "dwivedi": "द्विवेदी", "saxena": "सक्सेना",
+    "srivastava": "श्रीवास्तव", "shrivastava": "श्रीवास्तव", "kapoor": "कपूर", "khanna": "खन्ना",
+    "malhotra": "मल्होत्रा", "arora": "अरोड़ा", "bajaj": "बजाज", "goyal": "गोयल", "bansal": "बंसल",
+    "mittal": "मित्तल", "sinha": "सिन्हा", "kumar": "कुमार", "kumari": "कुमारी", "nayak": "नायक", "naik": "नाइक",
+    "kamat": "कामत", "shetty": "शेट्टी", "hegde": "हेगड़े", "gowda": "गौड़ा", "murthy": "मूर्ति",
+    "krishnan": "कृष्णन", "subramanian": "सुब्रमण्यम", "raghavan": "राघवन", "swamy": "स्वामी", "apte": "आपटे",
+    "gokhale": "गोखले", "bhide": "भिडे", "sathe": "साठे", "kale": "काळे", "mane": "माने", "chavan": "चव्हाण",
+    "kadam": "कदम", "jagtap": "जगताप", "mhatre": "म्हात्रे", "wagh": "वाघ", "lokhande": "लोखंडे",
+    "sawant": "सावंत", "bhagat": "भगत", "salunkhe": "साळुंखे",
+}
+# These are English words too ("a harsh tone", "kale salad"): a name only when capitalised.
+_CAPITAL_ONLY = {"harsh", "kale", "mane", "sen", "das", "bose"}
+_NAMES = {**_COMMON_NAMES, **_NAMES}  # the older, local entries win where both have a name
+
 _DEVANAGARI = re.compile(r"[\u0900-\u097F]")
 _LATIN = re.compile(r"[A-Za-z][A-Za-z']*")
 
@@ -656,7 +731,13 @@ def names_for_tts(text: str) -> str:
     if not text or not _LATIN.search(text):
         return text or ""
     hindi = _DEVANAGARI.search(text) is not None
-    text = _NAME_RE.sub(lambda match: _NAMES[_norm(match.group(0))], text)
+    def name(match: re.Match) -> str:
+        key = _norm(match.group(0))
+        if key in _CAPITAL_ONLY and not match.group(0)[:1].isupper():
+            return match.group(0)
+        return _NAMES[key]
+
+    text = _NAME_RE.sub(name, text)
 
     def one(match: re.Match) -> str:
         word = match.group(0)

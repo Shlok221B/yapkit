@@ -40,7 +40,8 @@ async def test_real_words_stop_the_agent_and_the_history_keeps_what_was_heard():
     # The model's history has only what was heard, marked as cut off.
     history = result.session.messages
     assert any(m["role"] == "assistant" and m["content"].endswith(" —") for m in history)
-    assert [e["text"] for e in result.transcript if e["role"] == "user"][-1] == "nahi nahi ruko ek minute"
+    # Recognition wrote the Hindi in English letters; the history has it in Devanagari.
+    assert [e["text"] for e in result.transcript if e["role"] == "user"][-1] == "नहीं नहीं रुको एक minute"
 
 
 async def test_a_yes_right_after_a_question_answers_it():
@@ -225,3 +226,39 @@ async def test_no_filler_before_a_quick_answer_or_a_bare_yes():
     yes.llm = _SlowLLM(["ठीक है, कल भेज देंगे।"], delay=1.2)
     result = await yes.run([Speech(0.5, heard="हाँ जी"), Silence(3.0)])
     assert not result.happened("on_filler")
+
+
+async def test_roman_hindi_goes_into_devanagari_for_the_voice_and_the_history():
+    config = SessionConfig(
+        language="hi", greet_first=False, thinking_fillers=False, turn_detection="vad", hello_check=False,
+        min_endpointing_delay=0.3, max_endpointing_delay=0.8, preemptive_generation=False, record=False,
+    )
+    replay = Replay(replies=["Haan bilkul, aapki awaaz clear aa rahi hai.", "ठीक है।"], config=config)
+    result = await replay.run([
+        Speech(0.6, heard="Meri awaaz aa rahi hai?"), Silence(3.0),  # recognition wrote it in English letters
+        Speech(0.6, heard="अच्छा ठीक है"), Silence(2.0),
+    ])
+    assert result.said[0] == "हाँ बिल्कुल, आपकी आवाज़ clear आ रही है."
+    assert [e["text"] for e in result.transcript[:2]] == ["मेरी आवाज़ आ रही है?", "हाँ बिल्कुल, आपकी आवाज़ clear आ रही है."]
+    # The model sees both sides in Devanagari, and the note asks for Devanagari, not "Hinglish".
+    second = replay.llm.requests[1]
+    assert {"role": "user", "content": "मेरी आवाज़ आ रही है?"} in second
+    assert {"role": "assistant", "content": "हाँ बिल्कुल, आपकी आवाज़ clear आ रही है."} in second
+    notes = " ".join(m["content"] for m in second if m["role"] == "system")
+    assert "never Hindi in English letters" in notes and "Reply in everyday Hinglish" not in notes
+
+
+async def test_a_thank_you_does_not_turn_a_hindi_call_english():
+    config = SessionConfig(
+        language="hi", greet_first=False, thinking_fillers=False, turn_detection="vad", hello_check=False,
+        min_endpointing_delay=0.3, max_endpointing_delay=0.8, preemptive_generation=False, record=False,
+    )
+    replay = Replay(replies=["जी, बताइए।", "जी।", "Sure, it is two forty nine."], config=config)
+    result = await replay.run([
+        Speech(0.6, heard="Kal delivery ho jayegi na?"), Silence(2.5),
+        Speech(0.6, heard="Thank you so much"), Silence(2.5),
+    ])
+    assert result.session.language == "hi"
+    english = await Replay(replies=["Sure."], config=config).run(
+        [Speech(0.8, heard="Okay so what is the price of this"), Silence(2.5)])
+    assert english.session.language == "en"  # a real English sentence still switches
