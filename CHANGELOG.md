@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Deepgram TTS asks for raw PCM (`container=none`) and drops a WAV header if one still arrives. The default WAV
+  header was played as audio, which clicked at the start of every line.
+
 ## 0.1.1
 
 Package details only: lists the authors and links the GitHub repo. No change to how calls behave.

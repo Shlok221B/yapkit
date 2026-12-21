@@ -113,3 +113,28 @@ def even_pcm(data: bytes) -> bytes:
     if len(data) % 2:
         return data[:-1]
     return data
+
+
+def wav_payload(buf: bytes) -> bytes | None:
+    """PCM after a WAV header, the original bytes if this is not WAV, or None if the header is still incomplete.
+
+    Streaming WAV files often put a placeholder size in the header, so this walks the chunks instead of trusting
+    `wave.open`, which would try to read that placeholder as a frame count.
+    """
+    if len(buf) < 12:
+        return None if buf[:4] == b"RIFF" or b"RIFF".startswith(buf) else buf
+    if buf[:4] != b"RIFF" or buf[8:12] != b"WAVE":
+        return buf
+    pos = 12
+    while True:
+        if len(buf) < pos + 8:
+            return None
+        chunk_id = buf[pos : pos + 4]
+        size = int.from_bytes(buf[pos + 4 : pos + 8], "little")
+        if chunk_id == b"data":
+            return buf[pos + 8 :]
+        if size > 1_000_000:
+            return buf[pos + 8 :]
+        pos += 8 + size + (size & 1)
+        if pos > 4096:
+            return buf

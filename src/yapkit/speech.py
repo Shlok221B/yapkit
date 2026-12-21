@@ -26,7 +26,7 @@ import websockets
 from .fillers import detect_language, spell_ordinals, spell_spoken_numbers
 from .tts_names import names_for_tts
 from . import context_budget
-from .pcm import RATE, even_pcm, pcm16_chunks, resample_pcm16, strip_wav_header
+from .pcm import RATE, even_pcm, pcm16_chunks, resample_pcm16, strip_wav_header, wav_payload
 
 logger = logging.getLogger("yapkit.speech")
 
@@ -1104,6 +1104,27 @@ def _frames(pcm: bytes, rate: int) -> list[bytes]:
 _FRAME = int(RATE * 0.04) * 2
 
 
+async def _pcm_chunks(chunks: AsyncIterator[bytes]) -> AsyncIterator[bytes]:
+    """Yield PCM16, dropping a WAV header if the provider wrapped the stream in one."""
+    pending = b""
+    header_done = False
+    async for chunk in chunks:
+        if header_done:
+            if chunk:
+                yield chunk
+            continue
+        pending += chunk
+        payload = wav_payload(pending)
+        if payload is None:
+            continue
+        header_done = True
+        pending = b""
+        if payload:
+            yield payload
+    if not header_done and pending and not pending.startswith(b"RIFF"):
+        yield pending
+
+
 async def _paced(chunks: AsyncIterator[bytes], rate: int) -> AsyncIterator[bytes]:
     """Buffer provider audio and yield 40 ms frames at 16 kHz."""
     pending = b""
@@ -1597,7 +1618,11 @@ class DeepgramTTS(TTS):
 
     async def synthesize(self, text: str) -> AsyncIterator[bytes]:
         text = names_for_tts(text)
-        url = f"https://api.deepgram.com/v1/speak?model={self._model}&encoding=linear16&sample_rate={RATE}"
+        # REST defaults to a WAV container. Those header bytes played as PCM click at the start of every line.
+        url = (
+            f"https://api.deepgram.com/v1/speak?model={self._model}"
+            f"&encoding=linear16&container=none&sample_rate={RATE}"
+        )
 
         async def _chunks():
             async with httpx.AsyncClient(timeout=30) as client:
@@ -1607,7 +1632,7 @@ class DeepgramTTS(TTS):
                     if resp.status_code >= 400:
                         detail = (await resp.aread()).decode()[:300]
                         raise SpeechError(f"Deepgram TTS HTTP {resp.status_code}: {detail}")
-                    async for chunk in resp.aiter_bytes():
+                    async for chunk in _pcm_chunks(resp.aiter_bytes()):
                         yield chunk
 
         async for frame in _paced(_chunks(), RATE):
