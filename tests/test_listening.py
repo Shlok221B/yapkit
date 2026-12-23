@@ -282,3 +282,27 @@ def test_a_short_devanagari_line_is_never_voiced_as_english():
     tts.prefer("en")  # the caller just spoke English
     assert [tts.language_for(p) for p in ("हम्म।", "ओह…", "अच्छा।")] == ["hi-IN"] * 3
     assert tts.language_for("Okay, sure.") == "en-IN"
+
+
+def test_marathi_in_english_letters_and_then_clauses_keep_the_turn_open():
+    assert turn_hint("mala order cancel karaycha aahe ani", "") is False
+    assert turn_hint("maza address vegla aahe mhanje", "") is False
+    assert turn_hint("agar kal tak nahi aaya toh", "") is False
+    assert turn_hint("अगर कल तक नहीं आया तो", "") is False
+    assert turn_hint("aur agar kal bhi nahi aaya toh?", "") is None  # asked: the turn model decides
+
+
+def test_na_is_a_tag_after_a_listening_word_but_no_on_its_own():
+    for line in ("ho na bara", "हो ना", "हाँ ना", "bara"):
+        assert is_backchannel(line), line
+    for line in ("na", "na na", "ना"):
+        assert not is_backchannel(line), line
+
+
+def test_am_and_pm_set_the_part_of_the_day():
+    from yapkit.fillers import spell_times
+    assert spell_times("slot 10 am से 1 pm तक है।") == "slot सुबह दस से दोपहर एक बजे तक है।"
+    assert spell_times("11 से 2 PM के बीच") == "सुबह ग्यारह से दोपहर दो बजे के बीच"
+    assert spell_times("शाम 6 से 10 PM") == "शाम छह से रात दस बजे"
+    assert spell_times("9 pm तक") == "रात नौ बजे तक"
+    assert spell_times("2 से 3 kg") == "2 से 3 kg"

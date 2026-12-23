@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "yapkit"
-version = "0.1.2"
+version = "0.1.3"
 description = "Turn-taking, barge-in, backchannels and fillers for voice agents that talk like a person on the phone."
 readme = "README.md"
 requires-python = ">=3.12"
@@ -43,7 +43,7 @@ dev = ["pytest>=8", "pytest-asyncio>=0.23"]
 packages = ["src/yapkit"]
 
 [tool.hatch.build.targets.sdist]
-include = ["src/yapkit", "tests", "examples", "README.md", "LICENSE", "NOTICE", "CHANGELOG.md"]
+include = ["src/yapkit", "tests", "examples", "corpus", "README.md", "LICENSE", "NOTICE", "CHANGELOG.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

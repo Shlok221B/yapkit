@@ -9,6 +9,9 @@ from __future__ import annotations
 import re
 from collections.abc import AsyncIterable, AsyncIterator
 
+from .polish import _MARATHI as _MARATHI_SENTENCE
+from .polish import _word
+
 # Native script for Indic languages gives the most natural TTS prosody.
 FILLERS: dict[str, dict[str, list[str]]] = {
     "en": {"ack": ["Got it,", "Right,", "Okay,", "Sure,", "Ah, I see,", "Makes sense,"],
@@ -635,12 +638,15 @@ _DEVANAGARI = re.compile(r"[\u0900-\u097F]")
 _DAY_PART = r"(सुबह|दोपहर|शाम|रात|सकाळी|दुपारी|संध्याकाळी|रात्री)"
 _HOUR = r"(\d{1,2})(?::(00|15|30|45))?"
 # "शाम 6 से 10", "शाम 6 से रात 10 बजे", "संध्याकाळी 6 ते 10", "6 से 10 बजे", "6 PM से 10 PM"
+_AMPM = r"(pm|p\.m\.|am|a\.m\.)"
 _HI_RANGE = re.compile(
-    rf"(?:{_DAY_PART}\s*)?{_HOUR}(?:\s*(?:pm|p\.m\.|am|a\.m\.))?\s*(से|ते|to|-|–)\s*(?:{_DAY_PART}\s*)?{_HOUR}"
-    r"(?:\s*(pm|p\.m\.|am|a\.m\.))?(?:\s*(बजे|वाजता|वाजे))?(?![\d:])",
+    rf"(?:{_DAY_PART}\s*)?{_HOUR}(?:\s*{_AMPM})?\s*(से|ते|to|-|–)\s*(?:{_DAY_PART}\s*)?{_HOUR}"
+    rf"(?:\s*{_AMPM})?(?:\s*(बजे|वाजता|वाजे))?(?![\d:])",
     re.IGNORECASE,
 )
 _HI_SINGLE = re.compile(rf"{_DAY_PART}\s*{_HOUR}(?:\s*(बजे|वाजता|वाजे))?(?![\d:])")
+# "10 am", "4:30 PM" alone in a Hindi or Marathi sentence → "सुबह दस बजे", "शाम साढ़े चार बजे".
+_HI_CLOCK = re.compile(rf"(?<![\d:]){_HOUR}\s*{_AMPM}(?![\w.])(?:\s*(बजे|वाजता|वाजे))?", re.IGNORECASE)
 # "6–10 PM", "6 to 10 PM", "6 PM - 10 PM" in an English sentence → "six PM to ten PM".
 _EN_RANGE = re.compile(
     r"(?<![\d:])(\d{1,2})(?::00)?\s*(am|pm)?\s*(?:to|-|–)\s*(\d{1,2})(?::00)?\s*(am|pm)\b", re.IGNORECASE)
@@ -654,6 +660,17 @@ def _part_of_day(hour: int, said: str, evening: bool, marathi: bool) -> str:
     if marathi:
         return "संध्याकाळी" if 4 <= hour <= 8 else "रात्री"
     return "शाम" if 4 <= hour <= 8 else "रात"
+
+
+def _clock_part(hour: int, ampm: str, marathi: bool) -> str:
+    """The part of the day an "am" or "pm" hour falls in: "10 am" is morning, "1 pm" afternoon, "9 pm" night."""
+    morning, noon, evening, night = (("सकाळी", "दुपारी", "संध्याकाळी", "रात्री") if marathi
+                                     else ("सुबह", "दोपहर", "शाम", "रात"))
+    if ampm.lower().startswith("a"):
+        return morning if 4 <= hour <= 11 else night
+    if hour == 12 or hour <= 3:
+        return noon
+    return evening if hour <= 7 else night
 
 
 def _hindi_hour(hour: int, minutes: str | None, marathi: bool) -> str:
@@ -680,22 +697,30 @@ def spell_times(text: str) -> str:
     if not text or not any(ch.isdigit() for ch in text):
         return text
     if _DEVANAGARI.search(text):
-        marathi = bool(re.search(r"\bते\b|वाज|संध्याकाळी|सकाळी|रात्री|आहे", text))
+        marathi = is_marathi(text)
         seen_evening = [False]  # "शाम 6 से 8, या 8 से 10?": the second range is evening too
 
         def hi_range(m: re.Match) -> str:
-            part1, h1, m1, _sep, part2, h2, m2, ampm, baje = m.groups()
+            part1, h1, m1, ampm1, _sep, part2, h2, m2, ampm2, baje = m.groups()
             h1i, h2i = int(h1), int(h2)
             if h1i > 12 or h2i > 12:
                 return m.group(0)
-            evening = bool(part1 and part1 in ("शाम", "रात", "संध्याकाळी", "रात्री")) or (
-                (ampm or "").lower().startswith("p")) or "pm" in m.group(0).lower() or (
-                seen_evening[0] and not part1 and h1i >= 4)
-            if not (part1 or part2 or baje or ampm or evening):
-                return m.group(0)  # "2 से 3 kg": a count, not a time
-            seen_evening[0] = seen_evening[0] or evening
-            first = _part_of_day(h1i, part1 or "", evening, marathi)
-            second = part2 or (_part_of_day(h2i, "", evening, marathi) if evening else "")
+            if ampm1 or ampm2:
+                # Each end by its own am or pm: "10 am से 1 pm" is morning to afternoon. "6 से 10 PM" are both pm,
+                # but "11 से 2 PM" starts before noon.
+                ampm2 = ampm2 or ampm1
+                ampm1 = ampm1 or (ampm2 if h1i <= h2i or h1i == 12 else ("am" if ampm2.lower()[0] == "p" else "pm"))
+                seen_evening[0] = seen_evening[0] or ampm2.lower()[0] == "p"
+                first = part1 or _clock_part(h1i, ampm1, marathi)
+                second = part2 or _clock_part(h2i, ampm2, marathi)
+            else:
+                evening = bool(part1 and part1 in ("शाम", "रात", "संध्याकाळी", "रात्री")) or (
+                    seen_evening[0] and not part1 and h1i >= 4)
+                if not (part1 or part2 or baje or evening):
+                    return m.group(0)  # "2 से 3 kg": a count, not a time
+                seen_evening[0] = seen_evening[0] or evening
+                first = _part_of_day(h1i, part1 or "", evening, marathi)
+                second = part2 or (_part_of_day(h2i, "", evening, marathi) if evening else "")
             if second == first:
                 second = ""
             joiner = "ते" if marathi else "से"
@@ -712,7 +737,16 @@ def spell_times(text: str) -> str:
             end = "वाजता" if marathi else "बजे"
             return f"{part} {_hindi_hour(hour, mins, marathi)} {end}"
 
+        def hi_clock(m: re.Match) -> str:
+            h, mins, ampm, _baje = m.groups()
+            hour = int(h)
+            if not 1 <= hour <= 12:
+                return m.group(0)
+            end = "वाजता" if marathi else "बजे"
+            return f"{_clock_part(hour, ampm, marathi)} {_hindi_hour(hour, mins, marathi)} {end}"
+
         text = _HI_RANGE.sub(hi_range, text)
+        text = _HI_CLOCK.sub(hi_clock, text)
         return _HI_SINGLE.sub(hi_single, text)
 
     def en_range(m: re.Match) -> str:
@@ -735,6 +769,13 @@ _SPACED_CODE_RE = re.compile(r"(?<![\d.,₹])\d{3,5}(?:[ -]\d{3,5}){1,3}(?!\d|[.
 _CODE_RE = re.compile(r"(?<![\d.,₹])\d{6,}(?!\d|[.,]\d)")
 # A four- or five-digit code right after its name: "OTP 4821", "PIN: 5521", "कोड 12345".
 _NAMED_CODE_RE = re.compile(r"(?i)(\b(?:otp|pin|code)\b|कोड|ओटीपी|पिन)([^\d\n]{0,12}?)(\d{4,5})(?!\d|[.,]\d)")
+# "#45213" is an order or ticket number, read digit by digit ("#" itself is never said).
+_HASH_CODE_RE = re.compile(r"(?<!\w)#\s*(\d{3,})(?!\d|[.,]\d)")
+_NUMBER_WORD = re.compile(r"(?i)(?:\bnumber|\bno\.?|नंबर|नम्बर|क्रमांक)\s*$")
+# A five-digit order, booking or ticket number ("order 45213"). Four digits after "order" may be a year.
+_ID_CODE_RE = re.compile(
+    r"(?i)(\b(?:order|booking|ticket|awb|complaint|reference|ref)\b|ऑर्डर|बुकिंग|टिकट)"
+    r"((?:\s*(?:id|no\.?|number|नंबर|नम्बर))?\s*)(\d{5})(?!\d|[.,]\d)")
 
 
 def _spoken_digits(digits: str) -> str:
@@ -803,9 +844,20 @@ def spell_codes(text: str) -> str:
             return m.group(0)  # "2026 1500": two numbers, not a code
         return ", ".join(_spoken_digits(g) for g in groups)
 
+    def hashed(m: re.Match) -> str:
+        digits = m.group(1)
+        spoken = _spoken_digits(digits) if len(digits) < 6 else ", ".join(
+            _spoken_digits(g) for g in _code_groups(digits))
+        return spoken if _NUMBER_WORD.search(m.string, 0, m.start()) else f"number {spoken}"
+
+    def order_id(m: re.Match) -> str:
+        return f"{m.group(1)}{m.group(2)}{_spoken_digits(m.group(3))}"
+
     text = _PHONE_RE.sub(phone, text)
     text = _SPACED_CODE_RE.sub(spaced, text)
+    text = _HASH_CODE_RE.sub(hashed, text)
     text = _NAMED_CODE_RE.sub(named, text)
+    text = _ID_CODE_RE.sub(order_id, text)
     return _CODE_RE.sub(code, text)
 
 
@@ -821,6 +873,14 @@ _MONTHS = {
 _DATE_RE = re.compile(
     r"(?<![\d/.-])(\d{1,2})([/.-])(\d{1,2})\2(\d{4}|\d{2})(?![\d/-]|\.\d)|(?<![\d/.-])(\d{2})/(\d{2})(?![\d/-]|\.\d)")
 _MARATHI_HINT = re.compile(r"\bते\b|वाज|संध्याकाळी|सकाळी|रात्री|आहे|आहेत|तारखेला|पर्यंत")
+# Words only Hindi has: with one of them, a "ला" is "ला दो" (bring it), not Marathi.
+_HINDI_HINT = _word(r"(?:है|हैं|को|तक|में|होगा|होगी|होंगे|दो|दीजिए|था|थी)")
+
+
+def is_marathi(text: str) -> bool:
+    """A Devanagari line in Marathi rather than Hindi, for how its times and dates are said ("21/12 ला होईल",
+    "उद्या 10 am ला येईल")."""
+    return bool(_MARATHI_HINT.search(text) or (_MARATHI_SENTENCE.search(text) and not _HINDI_HINT.search(text)))
 
 
 def spell_dates(text: str) -> str:
@@ -829,7 +889,7 @@ def spell_dates(text: str) -> str:
     if not text or "/" not in text and "-" not in text and "." not in text:
         return text
     if _DEVANAGARI.search(text):
-        months = _MONTHS["mr" if _MARATHI_HINT.search(text) else "hi"]
+        months = _MONTHS["mr" if is_marathi(text) else "hi"]
     else:
         months = _MONTHS["en"]
 
@@ -855,8 +915,8 @@ def spell_spoken_numbers(text: str) -> str:
         return text
 
     def rupee(match: re.Match) -> str:
-        full = match.group(0)
-        return _rupees_words(match.group(1), full.split(".", 1)[1] if "." in full else "")
+        after = match.string[match.end(1):match.end()]  # the decimals, never the dot of "Rs."
+        return _rupees_words(match.group(1), after[1:] if after.startswith(".") else "")
 
     def suffixed(match: re.Match) -> str:
         return _rupees_words(match.group(1), (match.group(2) or "")[1:])

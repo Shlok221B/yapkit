@@ -1089,14 +1089,28 @@ def _speakable(text: str) -> str:
     return re.sub(r",\s*([,.?!।])", r"\1", text).strip().strip(",").strip()
 
 
+_BOUNDARY = re.compile(r"(?<=[^\d])[.?!।](?=\s|$)|\n")
+# A dot after these ends a word, not a sentence: "Rs. 500" is one amount, "Dr. Mehta" one name.
+_ABBREVIATION = re.compile(r"(?:^|(?<=[\s(]))(?:rs|mr|mrs|ms|dr|st|sr|jr|vs|approx|dept|govt)$", re.IGNORECASE)
+
+
+def _sentence_end(buf: str):
+    start = 0
+    while (match := _BOUNDARY.search(buf, start)) is not None:
+        if match.group(0) == "." and _ABBREVIATION.search(buf, 0, match.start()):
+            start = match.end()
+            continue
+        return match
+    return None
+
+
 async def sentences(chunks: AsyncIterator[str]) -> AsyncIterator[str]:
     """Group streamed tokens into speakable sentences."""
-    boundary = re.compile(r"(?<=[^\d])[.?!।](?=\s|$)|\n")
     buf = ""
     async for chunk in chunks:
         buf += chunk
         while True:
-            match = boundary.search(buf)
+            match = _sentence_end(buf)
             if not match:
                 break
             piece = _speakable(buf[: match.end()])

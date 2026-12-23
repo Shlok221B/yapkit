@@ -223,6 +223,19 @@ Sarvam voice options are passed through when set in the TTS config: `temperature
 
 `yapkit.replay` plays a call against a real session in real time. Pass `vad=SileroVAD()` and `Speech(pcm=..., heard=...)` to replay recorded audio through the real models. Check `result.happened("on_interrupted")`, `result.transcript` and `result.turns`. See `tests/test_session.py`.
 
+## Measure how Indian your calls sound
+
+`yapkit.eval` runs a corpus of Hindi, Hinglish, Marathi and Indian English cases and reports the numbers:
+- how often a turn is cut off mid-thought, or a "haan" stops the agent;
+- end-of-turn delay;
+- whether amounts, numbers, dates and written Hindi reach the voice the way people say them.
+
+```bash
+python -m yapkit.eval run corpus/ --compare silence
+```
+
+`--compare silence` plays the same calls with turns that end after a fixed silence, the way a voice stack without a turn model or Indian listening words behaves. The cases, their format and how to add recorded phone audio are in `corpus/README.md`.
+
 ## Room sounds and licenses
 
 - `silero_vad.onnx`: Silero VAD, MIT License, Silero Team.

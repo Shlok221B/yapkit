@@ -62,6 +62,8 @@ BACKCHANNEL_WORDS = {
     # "Go on": said over the agent, it asks it to carry on.
     "बोलिए", "बोलिये", "बोलो", "बताइए", "बताइये", "बताओ", "bolo", "boliye", "bataiye", "batao", "go", "ahead",
     "continue", "सांगा", "बोला",
+    # Marathi बरं in English letters
+    "bara", "baraa", "barr",
     # Bengali, Gujarati, Punjabi, Odia
     "হ্যাঁ", "হ্যা", "আচ্ছা", "ঠিক", "আছে", "ওকে", "জি", "હા", "હાં", "બરાબર", "સારું", "ઓકે", "જી", "ਹਾਂ", "ਜੀ",
     "ਹਾਂਜੀ", "ਠੀਕ", "ਹੈ", "ਅੱਛਾ", "ਓਕੇ", "ହଁ", "ଠିକ", "ଅଛି", "ହଉ", "ଆଜ୍ଞା",
@@ -69,6 +71,8 @@ BACKCHANNEL_WORDS = {
     "ஆமா", "ஆமாம்", "சரி", "சரிங்க", "ஆமாங்க", "ஓகே", "అవును", "సరే", "ఓకే", "హా", "ఆ", "ಹೌದು", "ಸರಿ", "ಹಾ", "ಓಕೆ",
     "അതെ", "ശരി", "ഓക്കെ", "ആ", "aama", "aamam", "sari", "seri", "avunu", "sare", "haudu", "athe", "shari", "sheri",
 } | MURMURS | HONORIFICS | {"umm", "ummm"}
+# "ना" alone is "no", but after a listening word it is a tag: "हो ना", "हाँ ना", "ho na bara".
+TAG_WORDS = {"na", "naa", "ना"}
 # "हाँ जी हाँ जी" is still listening; five "हाँ" in a row is "got it, move on", so the agent stops.
 BACKCHANNEL_MAX_WORDS = 4
 # While the greeting plays, a "हेलो?" means the line just connected and they're listening, not a new question.
@@ -78,7 +82,11 @@ HOLD_WORDS = {
     "and", "or", "but", "because", "means", "aur", "lekin", "ya", "matlab", "kyunki", "ki", "yani", "jaise", "taaki",
     "और", "लेकिन", "या", "मतलब", "क्योंकि", "कि", "अगर", "जब", "यानी", "यानि", "जैसे", "ताकि", "आणि", "पण", "म्हणजे",
     "कारण", "जर",
+    # Marathi in English letters ("cancel karaycha aahe ani")
+    "ani", "aani", "mhanje", "mhanaje",
 } | HESITATIONS
+# "…toh" ("agar kal nahi aaya toh") is the first half of an if-then: unfinished, unless it is asked ("नहीं आया तो?").
+THEN_WORDS = {"toh", "to", "तो"}
 # Digits read out as words, in groups ("नौ आठ सात", "double nine eight"): half a phone number keeps the turn open
 # however it is written.
 _DIGIT_WORDS = {
@@ -113,7 +121,8 @@ def is_backchannel(text: str, *, greeting: bool = False) -> bool:
     the turn. With `greeting`, a "हेलो" counts too: during the opening line it only says the call connected."""
     words = WORD.findall((text or "").lower())
     allowed = BACKCHANNEL_WORDS | HELLO_WORDS if greeting else BACKCHANNEL_WORDS
-    return 0 < len(words) <= BACKCHANNEL_MAX_WORDS and all(w in allowed for w in words)
+    return 0 < len(words) <= BACKCHANNEL_MAX_WORDS and all(
+        w in allowed or (i and w in TAG_WORDS) for i, w in enumerate(words))
 
 
 def _digits_at_end(words: list[str]) -> int:
@@ -146,6 +155,8 @@ def turn_hint(text: str, agent_line: str) -> bool | None:
     if not words:
         return None
     if text.endswith(("...", "…", ",", "-")) or words[-1] in HOLD_WORDS:
+        return False
+    if words[-1] in THEN_WORDS and len(words) > 1 and not text.endswith("?"):
         return False
     if "?" not in text and any(len(words) > len(t) and tuple(words[-len(t):]) == t for t in _THINKING_TAIL_WORDS):
         return False  # "वो जो, क्या बोलते हैं": searching for a word; alone, it could be a real question

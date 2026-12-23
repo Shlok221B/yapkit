@@ -95,6 +95,30 @@ _FEMININE = {"आपका": "आपकी", "आपके": "आपकी", "�
              "अपना": "अपनी", "अपने": "अपनी"}
 
 
+_MASCULINE = {v: k for k, v in _FEMININE.items() if k.endswith("ा")}  # "आपकी" → "आपका"
+# A swap that changes a noun's gender changes the verb after it: "आपका विवरण मिल गया" → "आपकी details मिल गई",
+# "आपकी पुष्टि हो गई" → "आपका confirmation हो गया". Only these verb words change, and only up to the end of the clause.
+_TO_FEMININE = {"गया": "गई", "गए": "गई", "हुआ": "हुई", "हुए": "हुई", "था": "थी", "थे": "थी", "मिला": "मिली",
+                "मिले": "मिली", "आया": "आई", "आए": "आई", "भेजा": "भेजी", "भेजे": "भेजी", "दिया": "दी", "दिए": "दी",
+                "किया": "की", "रहा": "रही", "रहे": "रही", "जाएगा": "जाएगी", "जाएँगे": "जाएगी", "होगा": "होगी"}
+_TO_MASCULINE = {"गई": "गया", "गईं": "गया", "हुई": "हुआ", "थी": "था", "मिली": "मिला", "आई": "आया", "भेजी": "भेजा",
+                 "दी": "दिया", "रही": "रहा", "जाएगी": "जाएगा", "होगी": "होगा"}
+_CLAUSE_END = {"और", "कि", "लेकिन", "पर", "तो", "या", "क्योंकि", "जब", "अगर"}
+
+
+def _agree(rest: str, forms: dict[str, str]) -> str:
+    """The words after a swapped noun, with the ones that agree with it in its new gender."""
+    parts = re.split(r"(\s+)", rest)
+    for i, word in enumerate(parts):
+        if word in _CLAUSE_END:
+            break
+        parts[i] = forms.get(word, word)
+    return "".join(parts)
+
+
+_VERB_RUN = r"((?:\s+[^\s।.!?,]+){0,5})"
+
+
 def _kar_swap(noun: str, verb: str) -> tuple[re.Pattern, object]:
     forms = _KAR_FORMS[verb]
     alternatives = "|".join(sorted(map(re.escape, forms), key=len, reverse=True))
@@ -126,6 +150,9 @@ _SWAPS: list[tuple[re.Pattern, object, str]] = [
     (_word(r"सूचित\s+करतो"), "कळवतो", "mr"),
     (_word(r"सूचित\s+केले\s+जाईल"), "कळवलं जाईल", "mr"),
     _kar_swap("प्रदान", "दे") + ("hi",),
+    # "आपकी पुष्टि हो गई" → "आपका confirmation हो गया": "confirm हो गई" after "आपकी" doesn't parse.
+    (re.compile(_START + r"(आपकी|मेरी|हमारी|उसकी|इसकी|उनकी|अपनी)\s+पुष्टि(?!\s+(?:कर|की|किया))" + _END + _VERB_RUN),
+     lambda m: f"{_MASCULINE[m.group(1)]} confirmation{_agree(m.group(2), _TO_MASCULINE)}", "hi"),
     (_word(r"की\s+पुष्टि"), "पुष्टि", "hi"),  # "booking की पुष्टि हो गई" → "booking confirm हो गई"
     (re.compile(_START + r"पुष्टि\s+(?=कर|हो|की|किया)"), "confirm ", "hi"),
     (_word(r"ची\s+पुष्टी"), "पुष्टी", "mr"),
@@ -178,9 +205,10 @@ _SWAPS: list[tuple[re.Pattern, object, str]] = [
     (_word(r"दिनांक"), "date", "hi"),
     (_word(r"सूचना"), "जानकारी", "hi"),
     # "details" is feminine in Hinglish: "आपका विवरण" → "आपकी details".
-    (_word(r"(आपका|आपके|मेरा|मेरे|हमारा|हमारे|उसका|उसके|इसका|इसके|उनका|उनके|अपना|अपने)\s+विवरण"),
-     lambda m: _FEMININE[m.group(1)] + " details", "hi"),
-    (_word(r"विवरण"), "details", "hi"),
+    (re.compile(_START + r"(आपका|आपके|मेरा|मेरे|हमारा|हमारे|उसका|उसके|इसका|इसके|उनका|उनके|अपना|अपने)\s+विवरण"
+                + _END + _VERB_RUN),
+     lambda m: f"{_FEMININE[m.group(1)]} details{_agree(m.group(2), _TO_FEMININE)}", "hi"),
+    (re.compile(_START + r"विवरण" + _END + _VERB_RUN), lambda m: "details" + _agree(m.group(1), _TO_FEMININE), "hi"),
     (_word(r"समस्या"), "दिक्कत", "hi"),
     (_word(r"पूर्ण"), "पूरा", "hi"),
     (_word(r"आरंभ|प्रारंभ"), "शुरू", "hi"),
@@ -231,6 +259,10 @@ def plain_speech(text: str) -> str:
 # "Great question!" never sounds like a person on an Indian support line.
 _PRAISE_OPENER = re.compile(
     r"^\s*(?:that'?s\s+(?:a\s+)?|what\s+a\s+)?(?:great|good|excellent|wonderful)\s+question\s*[,.!]*\s*", re.IGNORECASE)
+# Words the style note forbids as an opener ("Absolutely! मैं check करती हूँ"): call-centre English, not how a person
+# answers. The rest of the reply already says yes.
+_STOCK_OPENER = re.compile(
+    r"^\s*(?:absolutely|certainly|definitely)(?:\s+(?:sir|ma'?am|madam|जी))?\s*[,.!।]+\s*", re.IGNORECASE)
 # An opener counts when punctuation follows it ("अच्छा, ..."), so "अच्छा लगा" or "Sure thing" stay as they are.
 _OPENER = re.compile(
     r"^\s*(जी हाँ|जी हां|हाँ जी|हां जी|अच्छा जी|ठीक है जी|ठीक है|ठीक आहे|अच्छा|हाँ|हां|ओके|बरं|हो|"
@@ -270,8 +302,8 @@ def after_filler(sentence: str) -> str:
 
 
 async def vary_openers(sentences: AsyncIterable[str], previous: str) -> AsyncIterator[str]:
-    """Drop "Great question" always, and an opener the previous reply also started with ("अच्छा, ..." twice in a
-    row). An opener alone is kept if nothing follows it."""
+    """Drop "Great question" always, "Absolutely" and "Certainly" when more follows, and an opener the previous reply
+    also started with ("अच्छा, ..." twice in a row). An opener alone is kept if nothing follows it."""
     repeat = opener(previous)
     held = ""
     first = True
@@ -283,6 +315,13 @@ async def vary_openers(sentences: AsyncIterable[str], previous: str) -> AsyncIte
                 sentence = sentence[praise.end():].strip()
                 if not sentence:
                     continue
+            stock = _STOCK_OPENER.match(sentence)
+            if stock:
+                rest = sentence[stock.end():].strip()
+                if not rest:
+                    held = sentence  # "Absolutely!" on its own: kept only if nothing follows
+                    continue
+                sentence = rest[0].upper() + rest[1:]
             match = _OPENER.match(sentence)
             if repeat and match and opener(sentence) == repeat:
                 rest = sentence[match.end():].strip()

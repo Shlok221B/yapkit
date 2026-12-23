@@ -726,6 +726,10 @@ def _english(word: str) -> bool:
     return False
 
 
+# "Miyar जी, ..." opens with a name even though any first word is capitalised.
+_HONORIFIC_NEXT = re.compile(r"\s+(?:जी|ji|sir|madam|ma'?am|साहब|सर|मैडम)(?![\w\u0900-\u097F])", re.IGNORECASE)
+
+
 def names_for_tts(text: str) -> str:
     """Person and place names in Devanagari, so TTS pronounces them. Other words stay as written."""
     if not text or not _LATIN.search(text):
@@ -749,8 +753,9 @@ def names_for_tts(text: str) -> str:
             return word
         if word.isupper() and len(low) <= 4:
             return word
-        # A capitalised word that is not ordinary English is a name the list didn't have ("Miyar").
-        if capital:
+        # A capitalised word that is not ordinary English is a name the list didn't have ("Miyar"). Not the first
+        # word of a line, whose capital says nothing: "Technician कल आएगा" was read as "तेच्निकिअन".
+        if capital and (text[:match.start()].strip(" \t\"'(“‘") or _HONORIFIC_NEXT.match(text, match.end())):
             return _phonetic(low)
         return word
 

@@ -1,6 +1,41 @@
 # Changelog
 
-## Unreleased
+## 0.1.3
+
+How Indian the calls sound, as numbers:
+
+- New: `yapkit.eval` and a seed corpus in `corpus/`. Run `python -m yapkit.eval run corpus/` to see:
+  - how often a turn is cut off mid-thought, never ends, or a listening word, noise or real words over the agent are
+    handled wrongly;
+  - the end-of-turn delay;
+  - whether amounts, phone numbers, dates, times, written Hindi and Marathi and markup reach the voice the way people
+    say them.
+
+  `--compare silence` plays the same calls with silence-only turn ends. Call cases can replay recorded 8 or 16 kHz
+  phone audio through the real models. `baseline.json` records what passes, and `--baseline` fails when one of
+  those cases regresses.
+
+Fixed, as found by the eval. Turn-taking:
+
+- A line ending in roman Marathi "ani" or "mhanje", or in an unfinished "…toh" / "…तो" ("agar kal nahi aaya toh"),
+  keeps the turn open. Asked as a question ("…nahi aaya toh?") it still ends the turn.
+- "ho na bara", "हो ना" and "हाँ ना" over the agent no longer stop it. "na" or "ना" on its own still does: it means
+  "no".
+
+What the voice reads:
+
+- "10 am से 1 pm" was read "रात दस से एक बजे" (ten at night). Each end now gets its own part of the day: "सुबह दस से
+  दोपहर एक बजे". A lone "10 am" in a Hindi or Marathi line is "सुबह दस बजे" ("सकाळी दहा वाजता").
+- "Rs. 500" was split into two lines and read "Rs." and "500". The dot of "Rs." was also read as paise ("five hundred
+  rupees and fifty paise"). Both are fixed, and a sentence no longer ends at "Dr." or "Mr.".
+- "#45213" and a five-digit order, booking or ticket number are read digit by digit ("number four five two one
+  three"). A four-digit number after "order" may be a year and stays as it is.
+- "Absolutely" and "Certainly" are dropped as an opener when more follows.
+- Swapping a written word no longer breaks the grammar: "आपका विवरण मिल गया" becomes "आपकी details मिल गई" (was "मिल
+  गया"), and "आपकी पुष्टि हो गई" becomes "आपका confirmation हो गया" (was "आपकी confirm").
+- Marathi dates and times are recognised from more of the sentence ("21/12 ला होईल" → "21 डिसेंबर").
+- The first word of a line is no longer spelled as an unknown name just because it is capitalised: "Technician कल
+  आएगा" was read "तेच्निकिअन". Before "जी", "sir" or "madam" ("Miyar जी") it still is.
 
 Fillers that fit the moment:
 
