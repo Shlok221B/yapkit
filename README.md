@@ -1,109 +1,208 @@
 # yapkit
 
-Turn-taking for voice agents that should sound like a person on the phone.
+[![PyPI](https://img.shields.io/pypi/v/yapkit)](https://pypi.org/project/yapkit/)
+[![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue)](https://pypi.org/project/yapkit/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](https://github.com/Shlok221B/yapkit/blob/main/LICENSE)
 
-You bring speech-to-text, a voice and a model. yapkit runs the call around them:
+**Make your voice agent talk like a person on the phone, in Hindi, Hinglish, Marathi and Indian English.**
 
-- **Ends a turn at the right moment.** It combines Smart Turn v3.2 (an audio model) with the words just heard. A trailing "and", "aur", or a half-read phone number keeps the turn open. A short "haan" right after the agent asked a question counts as the answer.
-- **Barge-in.** When the caller talks over the agent, the agent's audio pauses at once. Real words stop the reply. Noise lets it carry on from where it paused.
-- **Backchannels.** "Haan", "ji", "hmm" or "ok" while the agent talks don't cut it off, unless the agent just asked something.
-- **Heard-text history.** After a cut-off, the model sees only the part of its reply that actually played, marked as cut off.
-- **Fewer silences.** The reply starts during the pause after the caller stops (preemptive generation). If the answer is slow, a short sound that fits what the caller said plays first: "जी" after a detail, "ओह" after a problem, "हम्म" after a question, nothing after a bare "हाँ" or a thank you. A "one moment, let me check" plays while a tool runs.
-- **Call control.** Greet first, end the call, a "hello?" after a few silent seconds, an away check, a short grace period after goodbye, and a time limit.
-- **Talks like a person in India.** A short style note asks the model for everyday Hinglish, spoken Marathi or plain Indian English, in short sentences. Before the voice reads a line, roman Hindi or Marathi goes into Devanagari with its English words kept ("Haan bilkul, aapki awaaz clear aa rahi hai" is read as "हाँ बिल्कुल, आपकी आवाज़ clear आ रही है"), written-only Hindi and Marathi become spoken ("कृपया प्रतीक्षा करें" → "एक मिनट रुकिए", "सूचित करेंगे" → "बता देंगे", "आवश्यक आहे" → "गरजेचं आहे"), markdown and emojis go, and a reply doesn't open with the same "अच्छा," as the last one. The transcript keeps what the model wrote.
-- **Numbers the Indian way.** "9876543210" is read "nine eight seven six five, four three two one zero", a PIN code three and three, an OTP digit by digit with "double" and "triple", "21/12" as "21 दिसंबर". Every amount is said one way, however it was written: "₹1,250", "1250 रुपये" and "बारह सौ पचास रुपये" are all "twelve fifty rupees", "₹2.5 लाख" is "two lakh fifty thousand rupees".
-- **Indian names and places.** About 300 cities, neighbourhoods, states, first names and surnames ("Hyderabad", "Andheri West", "Chatterjee", "Harsh Desai") are spelled in Devanagari for the voice by default, so it doesn't read them with an English accent.
-- **Paced like speech.** The voice's own silence before each sentence is trimmed (the first sound comes sooner), and sentences get a natural, slightly varied pause.
-- **Optional listening sounds.** A soft "हाँ" or "अच्छा" when a caller pauses mid-thought in a long turn.
-- **Optional sound.** Room ambience and keyboard sounds, each with its own volume.
-- **Turn timings.** Time to first sound, end-of-turn delay, model and voice latency, all as events.
-
-English, Hindi and Marathi listening words come built in. When the agent's language is one of the three, the session follows the caller between them.
+yapkit is an open-source Python library for AI phone and voice agents. You choose the speech-to-text, the language
+model and the voice. yapkit runs the conversation between them: when to listen, when to speak, when to stop, and how
+to say things the way people in India say them.
 
 ```bash
 pip install yapkit
 ```
 
-Requires Python 3.12+. The Silero VAD and Smart Turn models ship inside the package.
+[Try it without API keys](#try-it-in-a-minute-no-api-keys) ·
+[Make a real call](#make-a-real-call) ·
+[Settings](#settings) ·
+[Events](#events) ·
+[Changelog](https://github.com/Shlok221B/yapkit/blob/main/CHANGELOG.md)
 
-## See it work in a minute (no keys)
+## The problem it solves
 
-This script plays a caller against a real session. The recognizer, voice and model are scripted, so it needs no microphone and no API keys:
+Connecting speech-to-text, a model and a voice gives you an agent that can talk. It still feels like a machine:
+
+| On a call | A basic voice agent | With yapkit |
+| --- | --- | --- |
+| The caller pauses: "mera number hai 98765..." | Answers too early | Waits for the rest of the number |
+| The caller says "haan" while the agent talks | May stop mid-sentence | Knows they're only listening, and carries on |
+| The caller says "no wait, change the address" | May talk over them | Stops and listens |
+| There's a cough or background noise | May lose its place | Carries on from where it paused |
+| The answer takes a while | Goes silent | Says a short "जी" or "हम्म", or "one moment, let me check" |
+
+It also fixes what the voice reads out. These are real outputs:
+
+| The model writes | The voice says |
+| --- | --- |
+| Your bill is ₹1,250. | Your bill is twelve fifty rupees. |
+| आपका number 9876543210 है ना? | आपका number nine eight seven six five, four three two one zero है ना? |
+| Your OTP is 445566. | Your OTP is double four five, five double six. |
+| कृपया प्रतीक्षा करें, मैं check करती हूँ। | एक मिनट रुकिए, मैं check करती हूँ। |
+| Haan bilkul, aapki awaaz clear aa rahi hai. | हाँ बिल्कुल, आपकी आवाज़ clear आ रही है. |
+| तुमची delivery 21/12 ला आहे. | तुमची delivery 21 डिसेंबर ला आहे. |
+
+## Who it's for
+
+Developers building voice agents for support, bookings, reminders, sales or order updates, especially for callers in
+India. The turn-taking works on phone lines, in browsers and with a plain microphone.
+
+yapkit is a library, not a hosted service. It doesn't include a phone number, a dashboard, or accounts with speech and
+model providers. You bring those.
+
+## How it works
+
+```text
+ caller's audio                                                         agent's audio
+      │                                                                       ▲
+      ▼                                                                       │
+ ┌─────────┐   ┌────────────────┐   ┌───────────┐   ┌────────────────┐   ┌─────────┐
+ │ Voice   │──▶│ Speech-to-text │──▶│ Your model│──▶│ Spoken-style   │──▶│ Voice   │
+ │ and turn│   │ (yours)        │   │ and tools │   │ clean-up       │   │ (yours) │
+ │ detector│   └────────────────┘   └───────────┘   └────────────────┘   └─────────┘
+ └─────────┘
+      └──────── yapkit decides when to wait, reply, pause, carry on or stop ────────┘
+```
+
+Voice detection (Silero VAD) and turn detection (Smart Turn v3.2) run on your own machine. Both models ship inside the
+package.
+
+## Try it in a minute (no API keys)
+
+This plays a scripted caller against a real session. It needs no microphone, and prints what happened after about 20
+seconds. The examples are in the repository, so clone it first:
 
 ```bash
+git clone https://github.com/Shlok221B/yapkit.git
+cd yapkit
+pip install -e .
 python examples/replay.py
 ```
 
 ```text
   1.08s  on_turn_end      where is my order
   2.61s  on_barge_in
-  3.02s  on_backchannel   haan                       <- "haan" over the agent: it carries on
+  3.02s  on_backchannel   haan                                       <- only listening: it carries on
   9.73s  on_turn_end      and the second order?
- 11.25s  on_barge_in
- 11.35s  on_interrupted   Your order left our store this morning,   <- real words: it stops
- 12.16s  on_turn_end      no wait, change the address
+ 11.29s  on_barge_in
+ 11.38s  on_interrupted   Your order left our store this morning,    <- real words: it stops
+ 12.20s  on_turn_end      no wait, change the address
 ```
 
-The core of it:
+## Make a real call
 
-```python
-import asyncio
-from yapkit.replay import Replay, Silence, Speech, WaitFor
+The quickest way is your own microphone, with a [Deepgram](https://deepgram.com) key and an
+[OpenAI](https://platform.openai.com) key. From the cloned folder:
 
-async def main():
-    replay = Replay(replies=["Your order arrives tomorrow between nine and eleven. You'll get the link on WhatsApp.",
-                             "Sure, what would you like to change?"])
-    result = await replay.run([
-        Speech(0.6, heard="where is my order"), Silence(0.3),           # the turn ends; the agent answers
-        WaitFor("speaking"), Silence(1.0), Speech(0.6, heard="haan"),   # a listening word: it carries on
-        Silence(1.0),
-        Speech(1.0, heard="no wait, change the address"), Silence(2.5), # real words: it stops and listens
-    ])
-    print(result.args("on_backchannel"), result.happened("on_interrupted"))
-
-asyncio.run(main())
+```bash
+pip install -e ".[examples]"
+export DEEPGRAM_API_KEY=... OPENAI_API_KEY=...
+python examples/microphone.py
 ```
 
-## A real call
+Use headphones, or the agent will hear itself.
+
+In your own code, a Hindi and Hinglish agent looks like this:
 
 ```python
 import os
 from yapkit import Events, PCMTransport, ProviderLLM, SessionConfig, VoiceSession, open_stt, open_tts
 
-providers = {
-    "stt": {"provider": "deepgram", "model": "nova-3", "language": "en", "api_key": os.environ["DEEPGRAM_API_KEY"]},
-    "tts": {"provider": "deepgram", "voice": "aura-2-thalia-en", "api_key": os.environ["DEEPGRAM_API_KEY"]},
-}
-transport = PCMTransport(play=my_speaker_write)        # then: await transport.feed(mic_pcm) for each chunk
-
-session = VoiceSession(
-    transport=transport,
-    stt=open_stt(providers),
-    tts=open_tts(providers),
-    llm=ProviderLLM({"provider": "openai", "model": "gpt-4.1-mini", "api_key": os.environ["OPENAI_API_KEY"]}),
-    config=SessionConfig(language="en", greeting="Hi, this is Maya. How can I help?"),
-    instructions="You are Maya, a friendly receptionist. Keep replies to one or two short sentences.",
-    events=Events(on_turn_end=lambda text, prob: print("caller:", text)),
-)
-await session.run()
-print(session.state.transcript)
+async def run_call(play):
+    """play(pcm) is your async function that plays 16 kHz audio to the caller."""
+    providers = {
+        "stt": {"provider": "sarvam", "language": "hi-IN", "api_key": os.environ["SARVAM_API_KEY"]},
+        "tts": {"provider": "sarvam", "model": "bulbul:v3", "voice": "ritu", "language": "hi-IN",
+                "api_key": os.environ["SARVAM_API_KEY"]},
+    }
+    transport = PCMTransport(play=play)      # elsewhere: await transport.feed(mic_pcm) for each chunk of caller audio
+    session = VoiceSession(
+        transport=transport,
+        stt=open_stt(providers),
+        tts=open_tts(providers),
+        llm=ProviderLLM({"provider": "openai", "model": "gpt-4.1-mini", "api_key": os.environ["OPENAI_API_KEY"]}),
+        config=SessionConfig(language="hi", greeting="नमस्ते, मैं माया बोल रही हूँ। बताइए, क्या मदद करूँ?"),
+        instructions="You are Maya, a friendly receptionist. Keep replies to one or two short sentences.",
+        events=Events(on_turn_end=lambda text, prob: print("caller:", text)),
+    )
+    await session.run()                      # returns when the call ends
+    return session.state.transcript
 ```
 
-`examples/microphone.py` is the same with a real microphone and speakers (`pip install "yapkit[examples]"`, and use headphones).
+## What you get
 
-## Audio in and out
+**Natural turn-taking**
 
-A transport gives the session 16 kHz mono PCM16 and plays the agent's 16 kHz PCM16 back.
+- **Knows when the caller is done.** It uses both the sound of the voice and the words. A trailing "and", "aur" or
+  "आणि", or a half-read phone number, keeps the turn open.
+- **Handles interruptions.** The agent pauses as soon as the caller talks over it. Real words stop the reply, and noise
+  lets it carry on.
+- **Understands listening words.** "Haan", "ji", "hmm" or "ok" don't cut the agent off. If it just asked a question,
+  "haan" counts as the answer.
+- **Remembers what was heard.** After an interruption, the model sees only the part of its reply that actually played.
+- **Avoids dead air.** The reply starts being prepared while the caller pauses. If it's still slow, a short sound that
+  fits what they said plays first.
 
-| Transport | For |
+**Indian speech**
+
+- **Everyday language.** Replies are steered toward spoken Hinglish, Marathi and Indian English. Formal written words
+  are swapped for the ones people say.
+- **Numbers the Indian way.** This covers rupee amounts, lakhs, phone numbers, PIN codes, OTPs, dates and times.
+- **Names and places.** Hundreds of common names, cities and neighbourhoods are spelled so the voice doesn't read them
+  with an English accent. Add your own with `pronunciations`.
+- **Follows the caller.** The session moves between Hindi, Marathi and English as they do.
+
+**Call handling**
+
+- Greets first, checks on a silent caller, waits after "एक मिनट रुकिए", says goodbye, and ends the call at a time limit.
+- Runs your Python functions as tools, with a "one moment" line while they work.
+- Reports timings, transcripts and both sides' audio.
+- Optional listening sounds, keyboard sounds and room ambience.
+
+## Does it work? Measure it
+
+`yapkit.eval` runs a set of Hindi, Hinglish, Marathi and Indian English cases and reports the numbers. Version 0.1.3,
+next to the same calls with turns that end on silence alone:
+
+| | yapkit | Silence only |
+| --- | --- | --- |
+| Turn ended while the caller was mid-thought | **0 of 17** | 13 of 17 |
+| Call cases passed | **39 of 39** | 26 of 39 |
+| Median end-of-turn delay | 402 ms | 402 ms |
+
+All 80 spoken-text cases pass too. Read these as a regression check, not a benchmark: yapkit was fixed against these
+same cases. The calls are also scripted, so they test the word rules and not real phone audio. Recorded calls can be
+added.
+
+```bash
+python -m yapkit.eval run corpus/ --only speech       # what the voice reads: about a second
+python -m yapkit.eval run corpus/ --compare silence   # everything, with the comparison: a few minutes
+```
+
+The [corpus guide](https://github.com/Shlok221B/yapkit/blob/main/corpus/README.md) explains the cases and how to add your own.
+
+To hear the difference, [`examples/listen.py`](https://github.com/Shlok221B/yapkit/blob/main/examples/listen.py) saves the same replies before and after
+yapkit as WAV files in `listen/`:
+
+```bash
+SARVAM_API_KEY=... SARVAM_TTS_MODEL=bulbul:v3 SARVAM_VOICE=ritu python examples/listen.py
+```
+
+## Supported providers
+
+Set `provider` to the name shown:
+
+| Part | Built in |
 | --- | --- |
-| `PCMTransport(play, flush=None)` | A sound card, a file, a test. Feed audio with `await transport.feed(pcm)` and end the call with `await transport.end()`. |
-| `BrowserTransport(websocket)` | A browser on a websocket. Binary frames carry PCM16 both ways, and text frames carry JSON state and transcript messages. Run `transport.pump()` beside `session.run()`. |
-| `MulawTransport(send, clear)` | An 8 kHz mu-law phone media stream. Audio is resampled to 16 kHz before voice detection and Smart Turn. |
+| Speech-to-text, `open_stt` | `sarvam`, `deepgram`, `soniox` |
+| Voice, `open_tts` | `sarvam`, `elevenlabs`, `cartesia`, `deepgram`, `openai`, `vartalaap` |
+| Model, `ProviderLLM` | `openai`, `groq`, `sarvam`, `google` (Gemini) |
 
-For anything else, subclass `Transport` and implement `recv()`, `send_pcm(pcm)` and `clear()` (drop audio that hasn't played). `send_json(payload)` and `hangup()` are optional.
+Sarvam voices also accept `temperature` (bulbul:v3 and later), and `pitch` and `loudness` on models that support them.
 
-## Speech, voice and model
+<details>
+<summary><b>Use your own speech-to-text, voice or model</b></summary>
 
 Any object with these methods works:
 
@@ -125,15 +224,26 @@ class MyLLM:
         yield "text", "there."                  # ("end_call", ""), ("usage", {...})
 ```
 
-An LLM object with only `async reply(messages) -> str` also works, without streaming.
+A model object with only `async reply(messages) -> str` also works, without streaming.
 
-Built in, configured by dicts:
+</details>
 
-- `open_stt`: Sarvam, Deepgram, Soniox.
-- `open_tts`: Sarvam, ElevenLabs, Cartesia, Deepgram, OpenAI, Vartalaap.
-- `ProviderLLM`: OpenAI, Groq, Sarvam and Gemini.
+## Connect the audio
+
+A transport carries audio between the caller and the session, as 16 kHz mono PCM16.
+
+| Transport | Use it for |
+| --- | --- |
+| `PCMTransport(play, flush=None)` | A sound card, a file or a test. Send audio in with `await transport.feed(pcm)` and end the call with `await transport.end()`. |
+| `BrowserTransport(websocket)` | A web page on a websocket. Binary frames carry audio both ways, and text frames carry JSON state and transcript messages. Run `transport.pump()` beside `session.run()`. |
+| `MulawTransport(send, clear)` | An 8 kHz mu-law phone media stream. Audio is resampled for you. You connect it to your phone provider's messages. |
+
+For anything else, subclass `Transport` and implement `recv()`, `send_pcm(pcm)` and `clear()` (drop audio that hasn't
+played). `send_json(payload)` and `hangup()` are optional.
 
 ## Tools
+
+Let the agent look things up or take actions with plain Python functions:
 
 ```python
 from yapkit import Agent
@@ -152,11 +262,16 @@ session = VoiceSession(..., agent=agent)
 
 The model can always call `end_call` unless `allow_end_call=False`.
 
-Subclass `Agent` to add notes to every turn (`turn_notes`), refresh the prompt before a reply (`before_reply`), start a lookup while the reply is still speaking (`on_tool_call`), or run tools your own way (`run_tools`, which can `await turn.say("...")`).
+Subclass `Agent` to add notes to every turn (`turn_notes`), refresh the prompt before a reply (`before_reply`), start a
+lookup while the reply is still speaking (`on_tool_call`), or run tools your own way (`run_tools`, which can
+`await turn.say("...")`).
 
 ## Settings
 
-`SessionConfig` fields, with defaults:
+The defaults suit most calls. Start with `language` and `greeting`, and change the rest only when a call needs it.
+
+<details>
+<summary><b>All the main <code>SessionConfig</code> fields</b></summary>
 
 | Field | Default | What it does |
 | --- | --- | --- |
@@ -170,7 +285,7 @@ Subclass `Agent` to add notes to every turn (`turn_notes`), refresh the prompt b
 | `noise_filter` | `True` | Ignore a quieter voice in the caller's background. |
 | `thinking_fillers` | `True` | Play a short sound when the answer is slow, chosen by what the caller said ("जी", "ओह", "हम्म"; "okay", "oh", "hmm"). The reply then doesn't open with the same acknowledgement. |
 | `thinking_filler_ms` | `700` | How long after the turn ends to wait for the answer before that sound plays. |
-| `ambience` | `"none"` | Room sound: `office`, `city` or `crowded`, from your own recordings (see below). |
+| `ambience` | `"none"` | Room sound: `office`, `city` or `crowded`, from your own recordings (see the note below this table). |
 | `ambience_volume` | `0.2` | Room sound volume. |
 | `typing_sounds` | `False` | Keyboard sounds while the agent thinks. |
 | `listening_sounds` | `False` | A soft "हाँ", "अच्छा", "हम्म" ("हो", "बरं"; "mm-hmm", "okay") when the caller pauses mid-thought after talking 3.5 s or more, at most every 6 s. It is never a reply and never in the transcript. Needs `turn_detection="model"`, and echo cancellation on the line. |
@@ -184,13 +299,25 @@ Subclass `Agent` to add notes to every turn (`turn_notes`), refresh the prompt b
 | `hello_check` | `True` | Say "Hello? Can you hear me?" after about 6 seconds of silence. |
 | `record` | `True` | Keep both sides' audio on `session.user_audio` and `session.agent_audio`. |
 
-The lines the session sends to the model (`wrap_up_note`, `deadline_goodbye`, `away_nudge`, ...) can be replaced with your own wording.
+The lines the session sends to the model (`wrap_up_note`, `deadline_goodbye`, `away_nudge`, ...) can be replaced with
+your own wording. The full list is in [`config.py`](https://github.com/Shlok221B/yapkit/blob/main/src/yapkit/config.py).
 
-To keep fixed lines (the greeting, fillers, the hello check) on disk so they play instantly, pass `clip_cache=ClipCache("/var/cache/yapkit")` and `voice_key=` a description of your voice.
+</details>
+
+To keep fixed lines (the greeting, fillers, the hello check) on disk so they play instantly, pass
+`clip_cache=ClipCache("/var/cache/yapkit")` and a `voice_key=` that describes your voice to `VoiceSession`.
+
+Room ambience recordings aren't included. Name your own `office-ambience.wav`, `city-ambience.wav` or
+`crowded-room.wav` (16 kHz mono), then pass their folder to `yapkit.mixer.add_sound_dir()` or set the `YAPKIT_SOUNDS`
+environment variable.
 
 ## Events
 
-Pass `Events(on_x=fn, ...)`, or subclass `Events`. A handler can be a plain function or `async`.
+Follow a call as it happens. Pass `Events(on_turn_end=fn, ...)`, or subclass `Events`. A handler can be a plain function
+or `async`.
+
+<details>
+<summary><b>All events</b></summary>
 
 | Event | When |
 | --- | --- |
@@ -209,43 +336,61 @@ Pass `Events(on_x=fn, ...)`, or subclass `Events`. A handler can be a plain func
 | `on_llm_usage(usage)` | Token counts from one model request. |
 | `on_error(exc)` | The model or a voice failed. The caller heard a short "say that again". |
 
-## Hear the difference
+</details>
 
-`examples/listen.py` renders a few typical replies through your Sarvam voice twice, as the model wrote them and as a yapkit call says them, plus the listening sounds, to WAV files in `listen/`:
+## Test your own agent
 
-```bash
-SARVAM_API_KEY=... SARVAM_TTS_MODEL=bulbul:v3 SARVAM_VOICE=ritu python examples/listen.py
+`yapkit.replay` plays a scripted caller against a real session, so you can test conversations without a phone:
+
+```python
+import asyncio
+from yapkit.replay import Replay, Silence, Speech, WaitFor
+
+async def main():
+    replay = Replay(replies=["Your order arrives tomorrow between nine and eleven. You'll get the link on WhatsApp.",
+                             "Sure, what would you like to change?"])
+    result = await replay.run([
+        Speech(0.6, heard="where is my order"), Silence(0.3),           # the turn ends; the agent answers
+        WaitFor("speaking"), Silence(1.0), Speech(0.6, heard="haan"),   # a listening word: it carries on
+        Silence(1.0),
+        Speech(1.0, heard="no wait, change the address"), Silence(2.5), # real words: it stops and listens
+    ])
+    print(result.args("on_backchannel"), result.happened("on_interrupted"))
+
+asyncio.run(main())
 ```
 
-Sarvam voice options are passed through when set in the TTS config: `temperature` (bulbul:v3 and later), and `pitch` and `loudness` on models that accept them. Sarvam has retired bulbul:v2.
+Pass `vad=SileroVAD()` and `Speech(pcm=..., heard=...)` to replay recorded audio through the real models. There are more
+examples in [`tests/test_session.py`](https://github.com/Shlok221B/yapkit/blob/main/tests/test_session.py).
 
-## Test your own changes
+## Project status
 
-`yapkit.replay` plays a call against a real session in real time. Pass `vad=SileroVAD()` and `Speech(pcm=..., heard=...)` to replay recorded audio through the real models. Check `result.happened("on_interrupted")`, `result.transcript` and `result.turns`. See `tests/test_session.py`.
+yapkit is in alpha, so things can change between releases. Turn timing, interruptions and listening words decide how
+every call feels, and a release that changes any of them says so in the [changelog](https://github.com/Shlok221B/yapkit/blob/main/CHANGELOG.md).
 
-## Measure how Indian your calls sound
+- The Indian speech features cover Hindi, Hinglish, Marathi and Indian English. Other Indian languages aren't
+  supported yet.
+- On speakers without echo cancellation, the agent can hear itself.
 
-`yapkit.eval` runs a corpus of Hindi, Hinglish, Marathi and Indian English cases and reports the numbers:
-- how often a turn is cut off mid-thought, or a "haan" stops the agent;
-- end-of-turn delay;
-- whether amounts, numbers, dates and written Hindi reach the voice the way people say them.
+## Contributing
+
+Bug reports and fixes are welcome in [GitHub issues](https://github.com/Shlok221B/yapkit/issues). The most useful report
+is a line that sounded wrong or a moment when the agent cut in, with what you expected instead. Leave out callers' real
+names, numbers and addresses.
 
 ```bash
-python -m yapkit.eval run corpus/ --compare silence
+pip install -e ".[dev]"
+pytest
 ```
 
-`--compare silence` plays the same calls with turns that end after a fixed silence, the way a voice stack without a turn model or Indian listening words behaves. The cases, their format and how to add recorded phone audio are in `corpus/README.md`.
+If you change how a call behaves, add a case to [`corpus/`](https://github.com/Shlok221B/yapkit/tree/main/corpus) that shows it.
 
-## Room sounds and licenses
+## License
 
-- `silero_vad.onnx`: Silero VAD, MIT License, Silero Team.
-- `smart-turn-v3.2-cpu.onnx`: Smart Turn v3.2, BSD 2-Clause License, Daily.
+yapkit is [MIT licensed](https://github.com/Shlok221B/yapkit/blob/main/LICENSE). It includes:
+
+- Silero VAD, MIT License, Silero Team.
+- Smart Turn v3.2, BSD 2-Clause License, Daily.
 - Keyboard clips: "keyboard typing" by Anton, [freesound.org/s/137](https://freesound.org/s/137/), CC BY 4.0.
 
-The full notices are in `NOTICE` and next to each file in `yapkit/resources/`.
-
-Room ambience is not included. Name your own recordings `office-ambience.wav`, `city-ambience.wav` or `crowded-room.wav` (16 kHz mono). Then pass their folder to `yapkit.mixer.add_sound_dir()`, or set the `YAPKIT_SOUNDS` environment variable.
-
-## Behavior changes
-
-Turn timing, barge-in and the listening words decide how every call feels. A release that changes any of them says so in `CHANGELOG.md`.
+The full notices are in [`NOTICE`](https://github.com/Shlok221B/yapkit/blob/main/NOTICE) and next to each file in `src/yapkit/resources/`.
